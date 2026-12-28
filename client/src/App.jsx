@@ -564,34 +564,42 @@ function MainApp({ user, onLogout }) {
         />
 
         <main className="lg:col-span-9 space-y-6">
-          {activeTab === 'buy' && (
-            <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-              <div className="lg:col-span-3 space-y-6">
-                <ServiceSelector
-                  selectedCountry={selectedCountry} onSelectCountry={setSelectedCountry}
-                  selectedService={selectedService} onSelectService={setSelectedService}
-                />
-                <OperatorList operators={operators} selectedOperator={selectedOperator} onSelectOperator={setSelectedOperator} loading={loadingOperators} />
-                {selectedOperator && (
-                  <div className="glass-panel p-4 sm:p-5 rounded-3xl border border-white/10 shadow-2xl flex items-center justify-between flex-wrap gap-4 backdrop-blur-xl">
-                    <div>
-                      <span className="text-xs text-slate-400 block mb-1">اپراتور و هزینه نهایی:</span>
-                      <span className="text-sm font-black text-white flex items-center gap-2 flex-wrap">
-                        <ProviderBadge provider={selectedOperator.provider} size="xs" />
-                        <span className="capitalize">{selectedOperator.name}</span>
-                        <span className="text-emerald-400 font-black text-lg dir-ltr font-mono">$ {selectedOperator.cost?.toFixed(2)}</span>
-                      </span>
-                    </div>
-                    <button onClick={handleBuyNumber} disabled={buying}
-                      className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-black px-7 py-3 rounded-2xl transition shadow-lg shadow-emerald-500/25 flex items-center gap-2 text-sm cursor-pointer disabled:opacity-50">
-                      <i className={`fa-solid ${buying ? 'fa-spinner fa-spin' : 'fa-cart-shopping'}`}></i>
-                      <span>{buying ? 'در حال دریافت...' : 'دریافت آنی شماره'}</span>
-                    </button>
-                  </div>
-                )}
+          {['buy', 'windscribe', 'gemini', 'active'].includes(activeTab) && (
+            <div className="glass-panel rounded-3xl p-8 sm:p-12 border border-white/10 shadow-2xl text-center space-y-5 relative overflow-hidden">
+              <div className="absolute -top-24 -left-24 w-72 h-72 bg-rose-500/10 rounded-full blur-3xl pointer-events-none"></div>
+              <div className="absolute -bottom-24 -right-24 w-72 h-72 bg-amber-500/10 rounded-full blur-3xl pointer-events-none"></div>
+              <div className="relative z-10 w-16 h-16 mx-auto rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 flex items-center justify-center text-2xl">
+                <i className="fa-solid fa-box-open"></i>
               </div>
-              <div className="lg:col-span-1">
-                <ProvidersPanel providers={providers} selectedProvider={selectedProvider} onSelectProvider={setSelectedProvider} />
+              <div className="relative z-10 space-y-2 max-w-lg mx-auto">
+                <span className="inline-block text-[11px] font-black bg-rose-500/15 border border-rose-500/30 text-rose-300 px-3 py-1 rounded-full">
+                  {activeTab === 'buy' && 'شماره مجازی بین‌المللی'}
+                  {activeTab === 'windscribe' && 'ویندسکرایب Pro'}
+                  {activeTab === 'gemini' && 'جمنای پرو ۱۸ ماهه (لینک)'}
+                  {activeTab === 'active' && 'شماره‌های فعال'}
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-black text-white pt-1">فعلاً موجود نیست</h2>
+                <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                  در حال حاضر تنها سرویس فعال فروشگاه، <b className="text-amber-300">جمنای فمیلی (۳، ۶ و ۱۲ ماهه)</b> با پرداخت کارت به کارت یا تتر پس از پرو شدن اکانت است.
+                </p>
+              </div>
+              <div className="relative z-10 flex items-center justify-center gap-3 flex-wrap pt-2">
+                <button
+                  onClick={() => setActiveTab('family')}
+                  className="px-6 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black text-xs sm:text-sm shadow-lg shadow-amber-500/20 cursor-pointer flex items-center gap-2 transition"
+                >
+                  <i className="fa-solid fa-wand-magic-sparkles"></i>
+                  <span>مشاهده و سفارش جمنای فمیلی</span>
+                </button>
+                <a
+                  href="https://t.me/Havaeiop"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-5 py-3 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-cyan-200 font-bold text-xs sm:text-sm flex items-center gap-2 transition"
+                >
+                  <i className="fa-solid fa-headset text-cyan-400"></i>
+                  <span>پشتیبانی (@Havaeiop)</span>
+                </a>
               </div>
             </div>
           )}
@@ -611,28 +619,6 @@ function MainApp({ user, onLogout }) {
               onShowToast={showToast}
               onStockChange={setFamilyTotalStock}
               initialSubTab="admin"
-            />
-          )}
-
-          {activeTab === 'windscribe' && (
-            <WindscribeShop
-              user={user}
-              balance={balance}
-              onOpenWallet={() => setWalletModalOpen(true)}
-              onShowToast={showToast}
-              onBalanceUpdated={(newBal) => setBalance(newBal)}
-              initialSubTab="shop"
-            />
-          )}
-
-          {activeTab === 'gemini' && (
-            <GeminiShop
-              user={user}
-              balance={balance}
-              onOpenWallet={() => setWalletModalOpen(true)}
-              onShowToast={showToast}
-              onBalanceUpdated={(newBal) => setBalance(newBal)}
-              initialSubTab="shop"
             />
           )}
 
@@ -660,11 +646,6 @@ function MainApp({ user, onLogout }) {
 
           {activeTab === 'card_admin' && (
             <AdminCardManagement onShowToast={showToast} />
-          )}
-
-          {activeTab === 'active' && (
-            <ActiveNumbers activeNumbers={activeNumbers} onCancelOrder={handleCancelOrder} onBanOrder={handleBanOrder}
-              onSwitchTab={setActiveTab} onCopy={(text, msg) => { navigator.clipboard.writeText(text); showToast(msg || 'کپی گردید', 'success'); }} />
           )}
 
           {activeTab === 'history' && <TransactionsHistory onShowToast={showToast} />}

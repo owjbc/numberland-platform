@@ -4,6 +4,9 @@ const paymentService = require('./paymentService');
 const {
     STATUS_LABELS_FA,
     PAYMENT_DEADLINE_HOURS,
+    SUPPORT_TELEGRAM_ID,
+    SUPPORT_TELEGRAM_USERNAME,
+    SUPPORT_TELEGRAM_URL,
     formatTehranTime,
     formatRemainingTimeFa,
     escapeHtml,
@@ -678,19 +681,23 @@ async function handleOrders(ctx) {
  * نمایش صفحه راهنما و پشتیبانی
  */
 async function handleSupport(ctx) {
-    const helpMsg = `☎️ <b>مرکز پشتیبانی و ارتباط با سیم‌جت</b>\n` +
+    const RLM = '\u200F';
+    const helpMsg = `${RLM}☎️ <b>مرکز پشتیبانی مستقیم سیم‌جت</b>\n` +
         `──────────────\n\n` +
-        `در صورت نیاز به راهنمایی، پیگیری سفارش‌ها یا گزارش هرگونه مشکل:\n\n` +
-        `▫️ <b>پشتیبانی در تلگرام:</b> @onstagh_bot\n` +
-        `▫️ <b>ساعات پاسخگویی:</b> ۲۴ ساعته در تمامی ایام هفته\n` +
-        `▫️ <b>تضمین تحویل:</b> ۱۰۰٪ اکانت‌ها و لینک‌ها تست‌شده و فعال تحویل داده می‌شوند.`;
+        `در صورت نیاز به راهنمایی، فعال‌سازی سریع، پیگیری سفارش یا تمدید مهلت واریز:\n\n` +
+        `<blockquote>` +
+        `${RLM}👤 <b>اکانت پشتیبانی تلگرام:</b> @${SUPPORT_TELEGRAM_USERNAME}\n` +
+        `${RLM}🆔 <b>شناسه عددی:</b> <code>${SUPPORT_TELEGRAM_ID}</code>\n` +
+        `${RLM}⏱ <b>پاسخگویی:</b> همه‌روزه — پیگیری سریع سفارش‌های جمنای فمیلی` +
+        `</blockquote>`;
 
     await ctx.reply(helpMsg, {
         parse_mode: 'HTML',
         ...getMainKeyboardForCtx(ctx),
         ...Markup.inlineKeyboard([
-            [Markup.button.callback('💎 سفارش جمنای فمیلی', 'action_family_menu')],
-            [Markup.button.callback('🔙 بازگشت به منوی اصلی', 'back_to_main')]
+            [Markup.button.url(`${RLM}پیام مستقیم به پشتیبانی (@${SUPPORT_TELEGRAM_USERNAME}) 💬`, SUPPORT_TELEGRAM_URL)],
+            [Markup.button.callback(`${RLM}سفارش جمنای فمیلی 💎`, 'action_family_menu')],
+            [Markup.button.callback(`${RLM}بازگشت به منوی اصلی 🔙`, 'back_to_main')]
         ])
     });
 }

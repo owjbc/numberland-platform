@@ -47,6 +47,27 @@ function parseNumericInput(raw) {
 }
 
 const PAYMENT_DEADLINE_HOURS = 2;
+const SUPPORT_TELEGRAM_ID = process.env.SUPPORT_TELEGRAM_ID || '7725037224';
+const SUPPORT_TELEGRAM_USERNAME = (process.env.SUPPORT_TELEGRAM_USERNAME || 'Havaeiop').replace(/^@/, '');
+const SUPPORT_TELEGRAM_URL = `https://t.me/${SUPPORT_TELEGRAM_USERNAME}`;
+
+function formatTehranDateTime(dateVal) {
+    if (!dateVal) return '';
+    try {
+        const d = new Date(dateVal);
+        if (isNaN(d.getTime())) return '';
+        return new Intl.DateTimeFormat('fa-IR', {
+            timeZone: 'Asia/Tehran',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false
+        }).format(d);
+    } catch (e) {
+        return '';
+    }
+}
 
 function computePaymentDeadlineIso(hours = PAYMENT_DEADLINE_HOURS) {
     return new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
@@ -150,7 +171,8 @@ function mapOrderRow(r) {
         userEmail: r[27] || '',
         userName: r[28] || '',
         paymentDeadlineAt: r[29] || null,
-        paymentReminderSent: toBool(r[30])
+        paymentReminderSent: toBool(r[30]),
+        paymentFinalWarningSent: toBool(r[31])
     };
 }
 
@@ -162,7 +184,7 @@ const ORDER_SELECT_COLS = `
     fo.payment_amount_usd, fo.payment_submitted_at, fo.paid_at, fo.admin_note,
     fo.telegram_user_id, fo.telegram_chat_id, fo.telegram_username, fo.source,
     fo.created_at, fo.updated_at, u.email, u.full_name,
-    fo.payment_deadline_at, fo.payment_reminder_sent
+    fo.payment_deadline_at, fo.payment_reminder_sent, fo.payment_final_warning_sent
 `;
 
 async function getDefaultInstructions() {
@@ -321,9 +343,10 @@ async function setOrderWaitingPayment(orderId, { setProApproved = false, adminNo
                  pro_approved_at = CURRENT_TIMESTAMP,
                  payment_deadline_at = ?,
                  payment_reminder_sent = ?,
+                 payment_final_warning_sent = ?,
                  updated_at = CURRENT_TIMESTAMP
              WHERE order_id = ?`,
-            [deadlineIso, reminderVal, orderId]
+            [deadlineIso, reminderVal, reminderVal, orderId]
         );
     } else if (adminNote !== null) {
         await db.run(
@@ -332,9 +355,10 @@ async function setOrderWaitingPayment(orderId, { setProApproved = false, adminNo
                  admin_note = ?,
                  payment_deadline_at = ?,
                  payment_reminder_sent = ?,
+                 payment_final_warning_sent = ?,
                  updated_at = CURRENT_TIMESTAMP
              WHERE order_id = ?`,
-            [adminNote, deadlineIso, reminderVal, orderId]
+            [adminNote, deadlineIso, reminderVal, reminderVal, orderId]
         );
     } else {
         await db.run(
@@ -342,9 +366,10 @@ async function setOrderWaitingPayment(orderId, { setProApproved = false, adminNo
              SET status = 'WAITING_PAYMENT',
                  payment_deadline_at = ?,
                  payment_reminder_sent = ?,
+                 payment_final_warning_sent = ?,
                  updated_at = CURRENT_TIMESTAMP
              WHERE order_id = ?`,
-            [deadlineIso, reminderVal, orderId]
+            [deadlineIso, reminderVal, reminderVal, orderId]
         );
     }
     saveDatabase();
@@ -489,8 +514,12 @@ module.exports = {
     STATUS_LABELS_FA,
     ORDER_SELECT_COLS,
     PAYMENT_DEADLINE_HOURS,
+    SUPPORT_TELEGRAM_ID,
+    SUPPORT_TELEGRAM_USERNAME,
+    SUPPORT_TELEGRAM_URL,
     computePaymentDeadlineIso,
     formatTehranTime,
+    formatTehranDateTime,
     formatRemainingTimeFa,
     escapeHtml,
     toEnglishDigits,

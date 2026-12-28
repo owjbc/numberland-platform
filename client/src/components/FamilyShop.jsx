@@ -854,7 +854,7 @@ export default function FamilyShop({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <i className="fa-solid fa-clock-rotate-left text-amber-400"></i>
-                <h3 className="font-extrabold text-sm text-white">سوابق سفارشات اکانت فمیلی من</h3>
+                <h3 className="font-extrabold text-sm text-white">سوابق سفارشات جمنای فمیلی من</h3>
               </div>
               <button
                 onClick={fetchMyOrders}
@@ -870,7 +870,7 @@ export default function FamilyShop({
               <div className="py-8 text-center text-xs text-slate-400">در حال دریافت سفارشات...</div>
             ) : myOrders.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-400 bg-slate-900/40 rounded-2xl border border-dashed border-white/10">
-                هنوز سفارش اکانت فمیلی ثبت نکرده‌اید.
+                هنوز سفارش جمنای فمیلی ثبت نکرده‌اید.
               </div>
             ) : (
               <div className="space-y-3">

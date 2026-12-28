@@ -5,6 +5,7 @@ const {
     escapeHtml,
     formatToman,
     formatTehranTime,
+    formatTehranDateTime,
     formatRemainingTimeFa,
     formatCardDashed,
     parseNumericInput,
@@ -40,8 +41,15 @@ async function sendAdminHome(ctx, isEdit = false, { userStates, getMainKeyboard 
     const waitingActivation = orders.filter(o => o.status === 'WAITING_ACTIVATION').length;
     const proReview = orders.filter(o => o.status === 'PRO_PROOF_PENDING_REVIEW').length;
     const payReview = orders.filter(o => o.status === 'PAYMENT_PENDING_REVIEW').length;
+    const waitingPayOrders = orders
+        .filter(o => o.status === 'WAITING_PAYMENT' && o.paymentDeadlineAt)
+        .sort((a, b) => new Date(a.paymentDeadlineAt) - new Date(b.paymentDeadlineAt));
     const openCount = orders.filter(o => !['COMPLETED', 'CANCELLED'].includes(o.status)).length;
     const completed = orders.filter(o => o.status === 'COMPLETED').length;
+
+    const nearestDeadlineLine = waitingPayOrders.length > 0
+        ? `\n⏰ <b>نزدیک‌ترین ددلاین:</b> <code>${escapeHtml(waitingPayOrders[0].orderId)}</code> تا ساعت <b>${formatTehranTime(waitingPayOrders[0].paymentDeadlineAt)}</b> (${formatRemainingTimeFa(waitingPayOrders[0].paymentDeadlineAt)})`
+        : '';
 
     const planSummary = plans.length > 0
         ? plans.map(p => `${p.isActive ? '🟢' : '🔴'} ${escapeHtml(p.name)}: <b>${p.stockCount} عدد</b> — ${formatToman(p.priceToman)} ت`).join('\n')
@@ -58,19 +66,21 @@ async function sendAdminHome(ctx, isEdit = false, { userStates, getMainKeyboard 
         `├ ⏳ نیاز به فعال‌سازی: <b>${waitingActivation}</b>\n` +
         `├ 📸 عکس پرو در انتظار تایید: <b>${proReview}</b>\n` +
         `├ 💰 رسید واریز در انتظار تایید: <b>${payReview}</b>\n` +
-        `╰ ✅ تکمیل‌شده: <b>${completed}</b>\n\n` +
+        `├ ⏰ منتظر واریز (دارای ددلاین): <b>${waitingPayOrders.length}</b>\n` +
+        `╰ ✅ تکمیل‌شده: <b>${completed}</b>${nearestDeadlineLine}\n\n` +
         `💳 <b>کارت به کارت:</b> ${cardStatusBadge}\n` +
         `▫️ <code>${escapeHtml(card.rawCardNumber)}</code> — ${escapeHtml(card.cardHolder)} (${escapeHtml(card.bankName)})`;
 
     const kb = Markup.inlineKeyboard([
-        [Markup.button.callback('📦 مدیریت موجودی و قیمت پلن‌ها', 'adm_plans')],
-        [Markup.button.callback('➕ افزودن پلن جدید', 'adm_add_plan')],
-        [Markup.button.callback(`📋 سفارشات باز (${openCount})`, 'adm_orders')],
-        [Markup.button.callback('💳 تنظیمات شماره کارت به کارت', 'adm_card')],
-        [Markup.button.callback('📝 ویرایش راهنمای فعال‌سازی', 'adm_guide')],
+        [Markup.button.callback('\u200Fخریدها و ددلاین کاربران ⏰', 'adm_purchases')],
+        [Markup.button.callback('\u200Fسفارشات باز (' + openCount + ') 📋', 'adm_orders')],
+        [Markup.button.callback('\u200Fمدیریت موجودی و قیمت پلن‌ها 📦', 'adm_plans')],
+        [Markup.button.callback('\u200Fافزودن پلن جدید ➕', 'adm_add_plan')],
+        [Markup.button.callback('\u200Fتنظیمات شماره کارت به کارت 💳', 'adm_card')],
+        [Markup.button.callback('\u200Fویرایش راهنمای فعال‌سازی 📝', 'adm_guide')],
         [
-            Markup.button.callback('🔄 بروزرسانی', 'adm_home'),
-            Markup.button.callback('🏠 منوی اصلی', 'back_to_main')
+            Markup.button.callback('\u200Fبروزرسانی 🔄', 'adm_home'),
+            Markup.button.callback('\u200Fمنوی اصلی 🏠', 'back_to_main')
         ]
     ]);
 
@@ -154,6 +164,84 @@ async function sendAdminPlanDetail(ctx, planId, isEdit = true) {
     ]);
 
     return safeEditOrReply(ctx, html, kb, isEdit);
+}
+
+async function sendAdminPurchases(ctx, filter = 'ALL', isEdit = true) {
+    const orders = await getRecentFamilyOrders(150);
+    const list = filter === 'ALL'
+        ? orders
+        : orders.filter(o => o.status === filter);
+
+    const shown = list.slice(0, 12);
+    const RLM = '\u200F';
+
+    const filterTitles = {
+        ALL: 'همه خریدها و سفارش‌ها',
+        WAITING_PAYMENT: 'سفارش‌های دارای ددلاین واریز',
+        COMPLETED: 'خریدهای تکمیل‌شده',
+        CANCELLED: 'سفارش‌های لغو یا منقضی‌شده'
+    };
+
+    const statusIcon = {
+        WAITING_ACTIVATION: '⏳',
+        WAITING_PRO_PROOF: '📨',
+        PRO_PROOF_PENDING_REVIEW: '📸',
+        WAITING_PAYMENT: '⏰',
+        PAYMENT_PENDING_REVIEW: '🧾',
+        COMPLETED: '✅',
+        CANCELLED: '❌'
+    };
+
+    const summaryLines = shown.map(o => {
+        const icon = statusIcon[o.status] || '•';
+        const userTag = o.telegramUsername ? `@${escapeHtml(o.telegramUsername)}` : (o.telegramUserId ? `<code>${o.telegramUserId}</code>` : 'وب');
+        let timeLine = '';
+        if (o.status === 'WAITING_PAYMENT' && o.paymentDeadlineAt) {
+            timeLine = `\n   └ ⏰ ددلاین: تا ساعت <b>${formatTehranTime(o.paymentDeadlineAt)}</b> (${formatRemainingTimeFa(o.paymentDeadlineAt)})`;
+        } else if (o.status === 'COMPLETED' && o.paidAt) {
+            timeLine = `\n   └ ✅ تسویه: ${formatTehranDateTime(o.paidAt)}`;
+        } else if (o.status === 'CANCELLED' && o.adminNote) {
+            timeLine = `\n   └ 📝 ${escapeHtml(o.adminNote)}`;
+        } else {
+            timeLine = `\n   └ ثبت: ${formatTehranDateTime(o.createdAt)}`;
+        }
+        return `${RLM}${icon} <code>${escapeHtml(o.orderId)}</code> · <b>${escapeHtml(o.planName)}</b> · ${formatToman(o.priceToman)} ت\n` +
+            `${RLM}   📧 <code>${escapeHtml(o.customerEmail)}</code> (${userTag})${timeLine}`;
+    }).join('\n\n');
+
+    const html =
+        `${RLM}🛍 <b>${filterTitles[filter] || filterTitles.ALL} (${list.length} مورد)</b>\n` +
+        `──────────────\n\n` +
+        (shown.length > 0
+            ? `<blockquote>${summaryLines}</blockquote>\n\n<i>برای مشاهده جزئیات، تمدید ددلاین یا تایید هر مورد روی دکمه آن بزنید:</i>`
+            : `<i>موردی با این فیلتر یافت نشد.</i>`);
+
+    const buttons = [
+        [
+            Markup.button.callback(`${RLM}${filter === 'ALL' ? '● ' : ''}همه`, 'adm_pur_ALL'),
+            Markup.button.callback(`${RLM}${filter === 'WAITING_PAYMENT' ? '● ' : ''}ددلاین‌ها ⏰`, 'adm_pur_WAITING_PAYMENT')
+        ],
+        [
+            Markup.button.callback(`${RLM}${filter === 'COMPLETED' ? '● ' : ''}تکمیل‌شده ✅`, 'adm_pur_COMPLETED'),
+            Markup.button.callback(`${RLM}${filter === 'CANCELLED' ? '● ' : ''}لغو/منقضی ❌`, 'adm_pur_CANCELLED')
+        ]
+    ];
+
+    for (const o of shown.slice(0, 6)) {
+        const extra = o.status === 'WAITING_PAYMENT' && o.paymentDeadlineAt
+            ? ` (${formatRemainingTimeFa(o.paymentDeadlineAt)})`
+            : '';
+        buttons.push([
+            Markup.button.callback(
+                `${RLM}${statusIcon[o.status] || '•'} ${o.orderId} • ${o.customerEmail.slice(0, 20)}${extra}`,
+                `adm_ord_${o.orderId}`
+            )
+        ]);
+    }
+
+    buttons.push([Markup.button.callback(`${RLM}بازگشت به پنل مدیریت 🔙`, 'adm_home')]);
+
+    return safeEditOrReply(ctx, html, Markup.inlineKeyboard(buttons), isEdit);
 }
 
 async function sendAdminOrdersList(ctx, isEdit = true) {
@@ -458,7 +546,19 @@ function registerAdminPanelHandlers(bot, { adminId, userStates, getMainKeyboard 
         );
     });
 
-    // سفارشات باز
+    // سفارشات باز و خریدها + ددلاین کاربران
+    bot.action('adm_purchases', async (ctx) => {
+        if (!(await checkAdminCb(ctx))) return;
+        await ctx.answerCbQuery();
+        return sendAdminPurchases(ctx, 'ALL', true);
+    });
+
+    bot.action(/^adm_pur_(ALL|WAITING_PAYMENT|COMPLETED|CANCELLED)$/, async (ctx) => {
+        if (!(await checkAdminCb(ctx))) return;
+        await ctx.answerCbQuery();
+        return sendAdminPurchases(ctx, ctx.match[1], true);
+    });
+
     bot.action('adm_orders', async (ctx) => {
         if (!(await checkAdminCb(ctx))) return;
         await ctx.answerCbQuery();

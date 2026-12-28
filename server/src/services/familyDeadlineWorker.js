@@ -6,6 +6,7 @@ const {
 } = require('./familyNotifier');
 
 const REMINDER_WINDOW_MS = 30 * 60 * 1000; // 30 minutes before deadline
+const FINAL_WARNING_WINDOW_MS = 10 * 60 * 1000; // 10 minutes urgent warning
 const CHECK_INTERVAL_MS = 60 * 1000; // every 60 seconds
 
 let timer = null;
@@ -67,7 +68,41 @@ async function processPaymentDeadlines() {
                 continue;
             }
 
-            // 2. Reminder — once, within the final 30 minutes
+            // 2. Final urgent warning (<= 10 minutes left) — notify BOTH user and admin once
+            if (remainingMs <= FINAL_WARNING_WINDOW_MS && !order.paymentFinalWarningSent) {
+                let claimed = false;
+                if (isUsingPostgres()) {
+                    const upd = await db.exec(
+                        `UPDATE family_orders
+                         SET payment_final_warning_sent = TRUE,
+                             payment_reminder_sent = TRUE,
+                             updated_at = CURRENT_TIMESTAMP
+                         WHERE order_id = ? AND status = 'WAITING_PAYMENT' AND (payment_final_warning_sent IS FALSE OR payment_final_warning_sent IS NULL)
+                         RETURNING order_id`,
+                        [order.orderId]
+                    );
+                    claimed = upd.length > 0 && upd[0].values.length > 0;
+                } else {
+                    await db.run(
+                        `UPDATE family_orders
+                         SET payment_final_warning_sent = 1,
+                             payment_reminder_sent = 1,
+                             updated_at = CURRENT_TIMESTAMP
+                         WHERE order_id = ? AND status = 'WAITING_PAYMENT' AND (payment_final_warning_sent = 0 OR payment_final_warning_sent IS NULL)`,
+                        [order.orderId]
+                    );
+                    saveDatabase();
+                    claimed = true;
+                }
+
+                if (claimed) {
+                    const minsLeft = Math.max(1, Math.ceil(remainingMs / 60000));
+                    await sendFamilyPaymentReminderMessage(order, minsLeft, true);
+                }
+                continue;
+            }
+
+            // 3. Reminder (<= 30 minutes left) — once, friendly reminder to user
             if (remainingMs <= REMINDER_WINDOW_MS && !order.paymentReminderSent) {
                 let claimed = false;
                 if (isUsingPostgres()) {
@@ -92,7 +127,7 @@ async function processPaymentDeadlines() {
 
                 if (claimed) {
                     const minsLeft = Math.max(1, Math.ceil(remainingMs / 60000));
-                    await sendFamilyPaymentReminderMessage(order, minsLeft);
+                    await sendFamilyPaymentReminderMessage(order, minsLeft, false);
                 }
             }
         }
@@ -107,9 +142,8 @@ function startFamilyDeadlineWorker() {
     if (timer) return;
     timer = setInterval(processPaymentDeadlines, CHECK_INTERVAL_MS);
     if (typeof timer.unref === 'function') timer.unref();
-    // Run an initial sweep shortly after startup
     setTimeout(processPaymentDeadlines, 5000);
-    console.log('⏰ Family 2-hour payment deadline worker started.');
+    console.log('⏰ Family 2-hour payment deadline worker started (30m reminder + 10m urgent warning + auto-expiry).');
 }
 
 module.exports = { startFamilyDeadlineWorker, processPaymentDeadlines };

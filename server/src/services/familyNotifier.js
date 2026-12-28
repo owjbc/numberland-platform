@@ -4,6 +4,8 @@ const {
     formatToman,
     formatTehranTime,
     PAYMENT_DEADLINE_HOURS,
+    SUPPORT_TELEGRAM_USERNAME,
+    SUPPORT_TELEGRAM_URL,
     getCardAndCryptoInfo
 } = require('./familyService');
 
@@ -371,40 +373,73 @@ async function notifyAdminFamilyPaymentProof(order, { photoFileId = null, tracki
 }
 
 /**
- * یادآوری حدود ۳۰ دقیقه قبل از پایان مهلت ۲ ساعته پرداخت
+ * یادآوری ۳۰ دقیقه‌ای و هشدار نهایی ۱۰ دقیقه‌ای قبل از پایان مهلت ۲ ساعته پرداخت
  */
-async function sendFamilyPaymentReminderMessage(order, minsLeft) {
+async function sendFamilyPaymentReminderMessage(order, minsLeft, isFinalWarning = false) {
     const bot = getBotInstance();
-    if (!bot || !order.telegramChatId) return false;
+    if (!bot) return false;
+    const adminId = getAdminId();
 
     const payInfo = await getCardAndCryptoInfo();
     const deadlineClock = formatTehranTime(order.paymentDeadlineAt);
     const minsFa = String(minsLeft).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
 
-    const msg =
-        `⏰ <b>یادآوری مهلت واریز سفارش جمنای فمیلی</b>\n` +
-        `──────────────\n\n` +
-        `🔖 <b>سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
-        `💵 <b>مبلغ:</b> <b>${formatToman(order.priceToman)} تومان</b>\n\n` +
-        `تنها حدود <b>${minsFa} دقیقه</b>${deadlineClock ? ` (تا ساعت <b>${deadlineClock}</b>)` : ''} از مهلت ۲ ساعته پرداخت باقی مانده است.\n` +
-        `لطفاً برای جلوگیری از لغو خودکار سفارش، مبلغ را واریز و رسید را ارسال فرمایید:`;
+    if (order.telegramChatId) {
+        const msg = isFinalWarning
+            ? `🚨 <b>اخطار نهایی! مهلت واریز رو به پایان است</b>\n` +
+              `──────────────\n\n` +
+              `🔖 <b>سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
+              `💵 <b>مبلغ:</b> <b>${formatToman(order.priceToman)} تومان</b>\n\n` +
+              `⚠️ تنها حدود <b>${minsFa} دقیقه</b>${deadlineClock ? ` (تا ساعت <b>${deadlineClock}</b>)` : ''} فرصت باقی مانده است!\n` +
+              `در صورت عدم واریز و ارسال رسید، سفارش شما به‌صورت خودکار لغو خواهد شد.`
+            : `⏰ <b>یادآوری مهلت واریز سفارش جمنای فمیلی</b>\n` +
+              `──────────────\n\n` +
+              `🔖 <b>سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
+              `💵 <b>مبلغ:</b> <b>${formatToman(order.priceToman)} تومان</b>\n\n` +
+              `تنها حدود <b>${minsFa} دقیقه</b>${deadlineClock ? ` (تا ساعت <b>${deadlineClock}</b>)` : ''} از مهلت ۲ ساعته پرداخت باقی مانده است.\n` +
+              `لطفاً برای جلوگیری از لغو خودکار سفارش، مبلغ را واریز و رسید را ارسال فرمایید:`;
 
-    const buttons = [];
-    if (payInfo.cardEnabled) {
-        buttons.push([Markup.button.callback('💳 واریز کارت به کارت (شتاب)', `fam_pay_card_${order.orderId}`)]);
-    }
-    buttons.push([Markup.button.callback('🪙 پرداخت با تتر (USDT)', `fam_pay_crypto_${order.orderId}`)]);
+        const buttons = [];
+        if (payInfo.cardEnabled) {
+            buttons.push([Markup.button.callback('💳 واریز کارت به کارت (شتاب)', `fam_pay_card_${order.orderId}`)]);
+        }
+        buttons.push([Markup.button.callback('🪙 پرداخت با تتر (USDT)', `fam_pay_crypto_${order.orderId}`)]);
+        buttons.push([Markup.button.url(`💬 پشتیبانی مستقیم (@${SUPPORT_TELEGRAM_USERNAME})`, SUPPORT_TELEGRAM_URL)]);
 
-    try {
-        await bot.telegram.sendMessage(order.telegramChatId, msg, {
-            parse_mode: 'HTML',
-            ...Markup.inlineKeyboard(buttons)
-        });
-        return true;
-    } catch (err) {
-        console.error('sendFamilyPaymentReminderMessage error:', err.message);
-        return false;
+        try {
+            await bot.telegram.sendMessage(order.telegramChatId, msg, {
+                parse_mode: 'HTML',
+                ...Markup.inlineKeyboard(buttons)
+            });
+        } catch (err) {
+            console.error('sendFamilyPaymentReminderMessage user error:', err.message);
+        }
     }
+
+    if (isFinalWarning && adminId) {
+        const userHandle = order.telegramUsername ? `@${escapeHtml(order.telegramUsername)}` : 'ندارد';
+        const adminMsg =
+            `🚨 <b>نزدیک شدن به ددلاین واریز (کمتر از ${minsFa} دقیقه)</b>\n` +
+            `──────────────\n\n` +
+            `🔖 <b>سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
+            `📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
+            `👤 <b>کاربر:</b> ${userHandle} (<code>${order.telegramUserId || ''}</code>)\n` +
+            `💵 <b>مبلغ:</b> ${formatToman(order.priceToman)} تومان\n` +
+            (deadlineClock ? `⏰ <b>ددلاین:</b> ساعت <b>${deadlineClock}</b>\n` : '') +
+            `\n<i>اخطار نهایی برای کاربر ارسال شد.</i>`;
+        try {
+            await bot.telegram.sendMessage(adminId, adminMsg, {
+                parse_mode: 'HTML',
+                ...Markup.inlineKeyboard([
+                    [Markup.button.callback('🔄 تمدید ۲ ساعت دیگر', `fam_adm_extend_${order.orderId}`)]
+                ])
+            });
+        } catch (err) {
+            console.error('sendFamilyPaymentReminderMessage admin error:', err.message);
+        }
+    }
+
+    return true;
 }
 
 /**
@@ -422,11 +457,14 @@ async function sendFamilyPaymentExpiredMessages(order) {
             `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
             `📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n\n` +
             `مهلت ۲ ساعته واریز برای این سفارش به پایان رسید و سفارش به‌صورت خودکار لغو گردید.\n` +
-            `اگر همچنان قصد فعال‌سازی دارید یا مبلغ را واریز کرده‌اید، با پشتیبانی در ارتباط باشید تا مهلت شما تمدید شود.`;
+            `اگر همچنان قصد فعال‌سازی دارید یا مبلغ را واریز کرده‌اید، با پشتیبانی (<b>@${SUPPORT_TELEGRAM_USERNAME}</b>) در ارتباط باشید تا مهلت شما تمدید شود.`;
         try {
             await bot.telegram.sendMessage(order.telegramChatId, userMsg, {
                 parse_mode: 'HTML',
-                ...Markup.inlineKeyboard([[Markup.button.callback('🏠 منوی اصلی', 'back_to_main')]])
+                ...Markup.inlineKeyboard([
+                    [Markup.button.url(`💬 پشتیبانی مستقیم (@${SUPPORT_TELEGRAM_USERNAME})`, SUPPORT_TELEGRAM_URL)],
+                    [Markup.button.callback('🏠 منوی اصلی', 'back_to_main')]
+                ])
             });
         } catch (err) {
             console.error('sendFamilyPaymentExpiredMessages user error:', err.message);
