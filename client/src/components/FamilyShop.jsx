@@ -38,6 +38,25 @@ const STATUS_BADGES = {
   }
 };
 
+function formatDeadlineFa(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const clock = new Intl.DateTimeFormat('fa-IR', {
+    timeZone: 'Asia/Tehran',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).format(d);
+  const diffMs = d.getTime() - Date.now();
+  if (diffMs <= 0) return `منقضی شده (${clock})`;
+  const mins = Math.ceil(diffMs / 60000);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  const rem = h > 0 ? `${h} ساعت${m > 0 ? ` و ${m} دقیقه` : ''}` : `${m} دقیقه`;
+  return `تا ساعت ${clock} (${rem} مانده)`;
+}
+
 function getPlanTierMeta(plan) {
   const name = String(plan?.name || '');
   const price = Number(plan?.priceToman) || 0;
@@ -656,7 +675,7 @@ export default function FamilyShop({
                 { n: '۱', icon: 'fa-envelope', title: 'ثبت ایمیل', desc: 'انتخاب پلن و ارسال ایمیل در ربات تلگرام', color: 'text-cyan-400 bg-cyan-500/15 border-cyan-400/30' },
                 { n: '۲', icon: 'fa-paper-plane', title: 'فعال‌سازی و راهنما', desc: 'دریافت راهنمای فعال‌سازی در تلگرام', color: 'text-amber-400 bg-amber-500/15 border-amber-400/30' },
                 { n: '۳', icon: 'fa-camera', title: 'بررسی و عکس پرو شدن', desc: 'ورود به جمنای ← لمس نشان دایره‌ای اکانت ← ارسال اسکرین‌شات وضعیت Pro', color: 'text-violet-400 bg-violet-500/15 border-violet-400/30' },
-                { n: '۴', icon: 'fa-credit-card', title: 'واریز پس از تایید', desc: 'پرداخت کارت به کارت یا تتر بعد از پرو شدن', color: 'text-emerald-400 bg-emerald-500/15 border-emerald-400/30' }
+                { n: '۴', icon: 'fa-credit-card', title: 'واریز (مهلت ۲ ساعت)', desc: 'کارت به کارت یا تتر ظرف ۲ ساعت پس از تایید پرو شدن', color: 'text-emerald-400 bg-emerald-500/15 border-emerald-400/30' }
               ].map(step => (
                 <div key={step.n} className="bg-slate-900/60 border border-white/10 rounded-2xl p-3.5 flex items-start gap-3">
                   <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${step.color}`}>
@@ -872,6 +891,12 @@ export default function FamilyShop({
                         <span>ایمیل: <code className="text-slate-200 font-mono">{ord.customerEmail}</code></span>
                         <span>مبلغ: <b className="text-amber-300 font-mono">{ord.priceToman.toLocaleString('en-US')} تومان</b></span>
                         <span>{new Date(ord.createdAt).toLocaleDateString('fa-IR')}</span>
+                        {ord.status === 'WAITING_PAYMENT' && ord.paymentDeadlineAt && (
+                          <span className="text-amber-300 font-bold">
+                            <i className="fa-regular fa-clock ml-1"></i>
+                            {formatDeadlineFa(ord.paymentDeadlineAt)}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <a
@@ -1336,7 +1361,15 @@ export default function FamilyShop({
                               <span className="text-slate-600">—</span>
                             )}
                           </td>
-                          <td className="p-3">{renderStatusBadge(ord.status)}</td>
+                          <td className="p-3 space-y-1">
+                            {renderStatusBadge(ord.status)}
+                            {ord.status === 'WAITING_PAYMENT' && ord.paymentDeadlineAt && (
+                              <div className="text-[10px] text-amber-300 font-bold whitespace-nowrap">
+                                <i className="fa-regular fa-clock ml-1"></i>
+                                {formatDeadlineFa(ord.paymentDeadlineAt)}
+                              </div>
+                            )}
+                          </td>
                           <td className="p-3 text-center">
                             <div className="flex items-center justify-center gap-1.5 flex-wrap">
                               {ord.status === 'WAITING_ACTIVATION' && (
@@ -1394,7 +1427,34 @@ export default function FamilyShop({
                                   لغو
                                 </button>
                               )}
-                              {(ord.status === 'COMPLETED' || ord.status === 'CANCELLED') && (
+                              {ord.status === 'WAITING_PAYMENT' && (
+                                <button
+                                  disabled={busy}
+                                  onClick={() => handleSimpleOrderAction(ord.orderId, 'extend-payment', 'مهلت واریز ۲ ساعت دیگر تمدید شود؟')}
+                                  className="px-2.5 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/30 font-bold text-[10px] cursor-pointer whitespace-nowrap disabled:opacity-50"
+                                >
+                                  تمدید ۲ ساعت
+                                </button>
+                              )}
+                              {ord.status === 'CANCELLED' && ord.stockReserved && (
+                                <>
+                                  <button
+                                    disabled={busy}
+                                    onClick={() => handleSimpleOrderAction(ord.orderId, 'extend-payment', 'سفارش بازگشایی و مهلت ۲ ساعته جدید داده شود؟')}
+                                    className="px-2.5 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/30 font-bold text-[10px] cursor-pointer whitespace-nowrap disabled:opacity-50"
+                                  >
+                                    تمدید ۲ ساعت
+                                  </button>
+                                  <button
+                                    disabled={busy}
+                                    onClick={() => handleSimpleOrderAction(ord.orderId, 'restock', 'آیا ایمیل را از گروه فمیلی حذف کرده‌اید و می‌خواهید ۱ عدد به موجودی برگردد؟')}
+                                    className="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/30 font-bold text-[10px] cursor-pointer whitespace-nowrap disabled:opacity-50"
+                                  >
+                                    برگشت موجودی
+                                  </button>
+                                </>
+                              )}
+                              {(ord.status === 'COMPLETED' || (ord.status === 'CANCELLED' && !ord.stockReserved)) && (
                                 <span className="text-slate-600 text-[10px]">—</span>
                               )}
                             </div>

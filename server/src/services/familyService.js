@@ -46,6 +46,42 @@ function parseNumericInput(raw) {
     return parseInt(cleaned, 10);
 }
 
+const PAYMENT_DEADLINE_HOURS = 2;
+
+function computePaymentDeadlineIso(hours = PAYMENT_DEADLINE_HOURS) {
+    return new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
+}
+
+function formatTehranTime(dateVal) {
+    if (!dateVal) return '';
+    try {
+        const d = new Date(dateVal);
+        if (isNaN(d.getTime())) return '';
+        return new Intl.DateTimeFormat('fa-IR', {
+            timeZone: 'Asia/Tehran',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false
+        }).format(d);
+    } catch (e) {
+        return '';
+    }
+}
+
+function formatRemainingTimeFa(deadlineVal) {
+    if (!deadlineVal) return '';
+    const ms = new Date(deadlineVal).getTime() - Date.now();
+    if (isNaN(ms)) return '';
+    if (ms <= 0) return 'منقضی شده';
+    const totalMins = Math.ceil(ms / 60000);
+    const hrs = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    const toFa = s => String(s).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
+    if (hrs > 0 && mins > 0) return `${toFa(hrs)} ساعت و ${toFa(mins)} دقیقه`;
+    if (hrs > 0) return `${toFa(hrs)} ساعت`;
+    return `${toFa(mins)} دقیقه`;
+}
+
 function formatToman(amount) {
     const n = Math.round(Number(amount) || 0);
     return n.toLocaleString('en-US');
@@ -112,7 +148,9 @@ function mapOrderRow(r) {
         createdAt: r[25],
         updatedAt: r[26],
         userEmail: r[27] || '',
-        userName: r[28] || ''
+        userName: r[28] || '',
+        paymentDeadlineAt: r[29] || null,
+        paymentReminderSent: toBool(r[30])
     };
 }
 
@@ -123,7 +161,8 @@ const ORDER_SELECT_COLS = `
     fo.payment_method, fo.payment_proof_file_id, fo.payment_tracking_code,
     fo.payment_amount_usd, fo.payment_submitted_at, fo.paid_at, fo.admin_note,
     fo.telegram_user_id, fo.telegram_chat_id, fo.telegram_username, fo.source,
-    fo.created_at, fo.updated_at, u.email, u.full_name
+    fo.created_at, fo.updated_at, u.email, u.full_name,
+    fo.payment_deadline_at, fo.payment_reminder_sent
 `;
 
 async function getDefaultInstructions() {
@@ -270,6 +309,48 @@ async function setPlanStockExact(planId, exactStock) {
     return { ...plan, stockCount: nextStock };
 }
 
+async function setOrderWaitingPayment(orderId, { setProApproved = false, adminNote = null } = {}) {
+    const db = getDb();
+    const deadlineIso = computePaymentDeadlineIso(PAYMENT_DEADLINE_HOURS);
+    const reminderVal = isUsingPostgres() ? false : 0;
+
+    if (setProApproved) {
+        await db.run(
+            `UPDATE family_orders
+             SET status = 'WAITING_PAYMENT',
+                 pro_approved_at = CURRENT_TIMESTAMP,
+                 payment_deadline_at = ?,
+                 payment_reminder_sent = ?,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE order_id = ?`,
+            [deadlineIso, reminderVal, orderId]
+        );
+    } else if (adminNote !== null) {
+        await db.run(
+            `UPDATE family_orders
+             SET status = 'WAITING_PAYMENT',
+                 admin_note = ?,
+                 payment_deadline_at = ?,
+                 payment_reminder_sent = ?,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE order_id = ?`,
+            [adminNote, deadlineIso, reminderVal, orderId]
+        );
+    } else {
+        await db.run(
+            `UPDATE family_orders
+             SET status = 'WAITING_PAYMENT',
+                 payment_deadline_at = ?,
+                 payment_reminder_sent = ?,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE order_id = ?`,
+            [deadlineIso, reminderVal, orderId]
+        );
+    }
+    saveDatabase();
+    return await getFamilyOrderByOrderId(orderId);
+}
+
 async function getRecentFamilyOrders(limit = 100) {
     const db = getDb();
     const res = await db.exec(
@@ -407,6 +488,10 @@ module.exports = {
     DEFAULT_FAMILY_INSTRUCTIONS,
     STATUS_LABELS_FA,
     ORDER_SELECT_COLS,
+    PAYMENT_DEADLINE_HOURS,
+    computePaymentDeadlineIso,
+    formatTehranTime,
+    formatRemainingTimeFa,
     escapeHtml,
     toEnglishDigits,
     formatCardDashed,
@@ -426,6 +511,7 @@ module.exports = {
     saveCardSetting,
     adjustPlanStockByDelta,
     setPlanStockExact,
+    setOrderWaitingPayment,
     getRecentFamilyOrders,
     createFamilyOrder,
     restoreOrderStock

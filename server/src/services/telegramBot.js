@@ -3,6 +3,9 @@ const { getDb, saveDatabase } = require('../database');
 const paymentService = require('./paymentService');
 const {
     STATUS_LABELS_FA,
+    PAYMENT_DEADLINE_HOURS,
+    formatTehranTime,
+    formatRemainingTimeFa,
     escapeHtml,
     formatToman,
     isValidEmail,
@@ -12,6 +15,7 @@ const {
     getFamilyOrderByOrderId,
     getLatestOrderByTelegramStatus,
     getCardAndCryptoInfo,
+    setOrderWaitingPayment,
     createFamilyOrder,
     restoreOrderStock
 } = require('./familyService');
@@ -292,7 +296,12 @@ async function showFamilyOrderCurrentStep(ctx, order) {
     } else if (order.status === 'WAITING_PAYMENT') {
         const payInfo = await getCardAndCryptoInfo();
         const priceUsd = payInfo.rate > 0 ? (order.priceToman / payInfo.rate).toFixed(2) : '0.00';
-        body += `\n✅ <b>اکانت شما پرو شده است!</b> لطفاً مبلغ <b>${formatToman(order.priceToman)} تومان</b> (≈ ${priceUsd} USDT) را از یکی از روش‌های زیر واریز نمایید:`;
+        const remText = order.paymentDeadlineAt ? formatRemainingTimeFa(order.paymentDeadlineAt) : '';
+        const clockText = order.paymentDeadlineAt ? formatTehranTime(order.paymentDeadlineAt) : '';
+        const deadlineLine = clockText
+            ? `\n⏰ <b>مهلت واریز:</b> تا ساعت <b>${clockText}</b> (${remText} باقی‌مانده)`
+            : `\n⏰ <b>مهلت واریز:</b> ${PAYMENT_DEADLINE_HOURS} ساعت`;
+        body += `\n✅ <b>اکانت شما پرو شده است!</b> لطفاً مبلغ <b>${formatToman(order.priceToman)} تومان</b> (≈ ${priceUsd} USDT) را از یکی از روش‌های زیر واریز نمایید:${deadlineLine}`;
         if (payInfo.cardEnabled) {
             buttons.push([Markup.button.callback('💳 واریز کارت به کارت (شتاب)', `fam_pay_card_${order.orderId}`)]);
         }
@@ -889,10 +898,17 @@ function initTelegramBot() {
                     priceToman: order.priceToman
                 });
 
+                const remCard = order.paymentDeadlineAt ? formatRemainingTimeFa(order.paymentDeadlineAt) : '';
+                const clockCard = order.paymentDeadlineAt ? formatTehranTime(order.paymentDeadlineAt) : '';
+                const deadlineCardLine = clockCard
+                    ? `⏰ <b>مهلت واریز:</b> تا ساعت <b>${clockCard}</b> (${remCard} باقی‌مانده)\n\n`
+                    : '';
+
                 const msg =
-                    `💳 <b>پرداخت کارت به کارت سفارش اکانت فمیلی</b>\n` +
+                    `💳 <b>پرداخت کارت به کارت سفارش جمنای فمیلی</b>\n` +
                     `──────────────\n\n` +
                     `🔖 سفارش: <code>${escapeHtml(orderId)}</code>\n` +
+                    `${deadlineCardLine}` +
                     `💵 <b>مبلغ دقیق قابل انتقال:</b>\n` +
                     `👉 <b><code>${formatToman(order.priceToman)} تومان</code></b>\n\n` +
                     `🏦 <b>مشخصات حساب مقصد:</b>\n` +
@@ -946,10 +962,17 @@ function initTelegramBot() {
                     amountUsd
                 });
 
+                const remCrypto = order.paymentDeadlineAt ? formatRemainingTimeFa(order.paymentDeadlineAt) : '';
+                const clockCrypto = order.paymentDeadlineAt ? formatTehranTime(order.paymentDeadlineAt) : '';
+                const deadlineCryptoLine = clockCrypto
+                    ? `⏰ <b>مهلت واریز:</b> تا ساعت <b>${clockCrypto}</b> (${remCrypto} باقی‌مانده)\n\n`
+                    : '';
+
                 const msg =
-                    `🪙 <b>پرداخت با تتر (USDT) سفارش اکانت فمیلی</b>\n` +
+                    `🪙 <b>پرداخت با تتر (USDT) سفارش جمنای فمیلی</b>\n` +
                     `──────────────\n\n` +
                     `🔖 سفارش: <code>${escapeHtml(orderId)}</code>\n` +
+                    `${deadlineCryptoLine}` +
                     `💵 <b>مبلغ قابل انتقال:</b> <b><code>${amountUsd.toFixed(2)} USDT</code></b>\n` +
                     `<i>(معادل ${formatToman(order.priceToman)} تومان با نرخ لحظه‌ای ${formatToman(payInfo.rate)} تومان)</i>\n\n` +
                     `⚡️ <b>شبکه BSC (BEP20 - کارمزد کم):</b>\n👉 <code>${payInfo.bscAddress}</code>\n\n` +
@@ -1038,18 +1061,12 @@ function initTelegramBot() {
                     return ctx.answerCbQuery('این سفارش بسته شده است.', { show_alert: true });
                 }
 
-                const db = getDb();
-                await db.run(
-                    `UPDATE family_orders SET status = 'WAITING_PAYMENT', pro_approved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?`,
-                    [orderId]
-                );
-                saveDatabase();
-
-                const updated = await getFamilyOrderByOrderId(orderId);
+                const updated = await setOrderWaitingPayment(orderId, { setProApproved: true });
                 const sent = await sendFamilyPaymentRequestMessage(updated);
+                const deadlineClock = formatTehranTime(updated.paymentDeadlineAt);
 
-                await ctx.answerCbQuery(sent ? '✅ تایید شد و درخواست واریز ارسال گردید!' : 'تایید ثبت شد.');
-                await appendAdminDecision(ctx, `\n\n✅ <b>پرو شدن اکانت تایید شد و پیام «حالا مبلغ را واریز کن» برای کاربر ارسال گردید.</b>`);
+                await ctx.answerCbQuery(sent ? '✅ تایید شد و مهلت ۲ ساعته آغاز شد!' : 'تایید ثبت شد.');
+                await appendAdminDecision(ctx, `\n\n✅ <b>پرو شدن اکانت تایید شد و پیام درخواست واریز (مهلت ۲ ساعت تا ${deadlineClock}) ارسال گردید.</b>`);
             } catch (err) {
                 console.error('fam_adm_approvepro error:', err);
                 ctx.answerCbQuery('خطا: ' + err.message, { show_alert: true });
@@ -1124,20 +1141,50 @@ function initTelegramBot() {
                     return ctx.answerCbQuery('این سفارش بسته شده است.', { show_alert: true });
                 }
 
-                const db = getDb();
-                await db.run(
-                    `UPDATE family_orders SET status = 'WAITING_PAYMENT', updated_at = CURRENT_TIMESTAMP WHERE order_id = ?`,
-                    [orderId]
-                );
-                saveDatabase();
-
-                const updated = await getFamilyOrderByOrderId(orderId);
+                const updated = await setOrderWaitingPayment(orderId);
                 await sendFamilyPaymentRejectedMessage(updated);
 
-                await ctx.answerCbQuery('🔄 رسید رد شد.');
-                await appendAdminDecision(ctx, `\n\n🔄 <b>رسید پرداخت رد شد و به کاربر اطلاع داده شد.</b>`);
+                await ctx.answerCbQuery('🔄 رسید رد شد و مهلت ۲ ساعته تمدید شد.');
+                await appendAdminDecision(ctx, `\n\n🔄 <b>رسید پرداخت رد شد و مهلت ۲ ساعته جدید به کاربر اطلاع داده شد.</b>`);
             } catch (err) {
                 console.error('fam_adm_rejectpay error:', err);
+            }
+        });
+
+        // تمدید ۲ ساعته مهلت واریز (برای سفارش‌های در انتظار واریز یا منقضی‌شده)
+        bot.action(/^fam_adm_extend_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                if (ctx.from.id !== adminId) return ctx.answerCbQuery('⛔️ شما دسترسی مدیریت ندارید.', { show_alert: true });
+                const orderId = ctx.match[1];
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) return ctx.answerCbQuery('سفارش یافت نشد.', { show_alert: true });
+                if (order.status === 'COMPLETED') {
+                    return ctx.answerCbQuery('این سفارش قبلاً تسویه شده است.', { show_alert: true });
+                }
+
+                const updated = await setOrderWaitingPayment(orderId, { adminNote: '' });
+                await sendFamilyPaymentRequestMessage(updated);
+                const deadlineClock = formatTehranTime(updated.paymentDeadlineAt);
+
+                await ctx.answerCbQuery(`🔄 مهلت تا ساعت ${deadlineClock} تمدید شد.`);
+                await appendAdminDecision(ctx, `\n\n🔄 <b>مهلت واریز ۲ ساعت دیگر (تا ساعت ${deadlineClock}) تمدید شد.</b>`);
+            } catch (err) {
+                console.error('fam_adm_extend error:', err);
+            }
+        });
+
+        // بازگرداندن دستی ۱ عدد موجودی پس از حذف ایمیل منقضی‌شده از گروه فمیلی
+        bot.action(/^fam_adm_restock_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                if (ctx.from.id !== adminId) return ctx.answerCbQuery('⛔️ شما دسترسی مدیریت ندارید.', { show_alert: true });
+                const orderId = ctx.match[1];
+                const restored = await restoreOrderStock(orderId);
+                await ctx.answerCbQuery(restored ? '♻️ ۱ عدد به موجودی برگشت.' : 'موجودی قبلاً برگشت داده شده بود.', { show_alert: !restored });
+                if (restored) {
+                    await appendAdminDecision(ctx, `\n\n♻️ <b>۱ عدد به موجودی پلن بازگردانده شد.</b>`);
+                }
+            } catch (err) {
+                console.error('fam_adm_restock error:', err);
             }
         });
 

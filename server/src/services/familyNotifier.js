@@ -2,6 +2,8 @@ const { Markup } = require('telegraf');
 const {
     escapeHtml,
     formatToman,
+    formatTehranTime,
+    PAYMENT_DEADLINE_HOURS,
     getCardAndCryptoInfo
 } = require('./familyService');
 
@@ -137,6 +139,10 @@ async function sendFamilyPaymentRequestMessage(order) {
 
     const payInfo = await getCardAndCryptoInfo();
     const priceUsd = payInfo.rate > 0 ? (order.priceToman / payInfo.rate).toFixed(2) : '0.00';
+    const deadlineClock = formatTehranTime(order.paymentDeadlineAt);
+    const deadlineLine = deadlineClock
+        ? `⏰ <b>مهلت واریز: ${PAYMENT_DEADLINE_HOURS} ساعت</b> (تا ساعت <b>${deadlineClock}</b> به وقت تهران)\n⚠️ <i>در صورت عدم واریز و ارسال رسید در این مهلت، سفارش خودکار لغو می‌شود.</i>\n\n`
+        : `⏰ <b>مهلت واریز: ${PAYMENT_DEADLINE_HOURS} ساعت</b>\n\n`;
 
     const msg =
         `✅ <b>تایید شد! اکانت شما پرو شده است 🎉</b>\n` +
@@ -147,6 +153,7 @@ async function sendFamilyPaymentRequestMessage(order) {
         `💵 <b>مبلغ قابل واریز:</b>\n` +
         `👉 <b><code>${formatToman(order.priceToman)} تومان</code></b>\n` +
         `<i>(معادل تقریبی: ${priceUsd} USDT با نرخ لحظه‌ای ${formatToman(payInfo.rate)} تومان)</i>\n\n` +
+        `${deadlineLine}` +
         `──────────────\n` +
         `👇 <b>حالا لطفاً مبلغ را واریز کنید و روش پرداخت را انتخاب نمایید:</b>`;
 
@@ -180,12 +187,17 @@ async function sendFamilyPaymentRejectedMessage(order, reason = '') {
         ? `\n📝 <b>توضیح مدیریت:</b> ${escapeHtml(reason.trim())}\n`
         : '';
 
+    const deadlineClock = formatTehranTime(order.paymentDeadlineAt);
+    const deadlineNote = deadlineClock
+        ? `\n⏰ <b>مهلت جدید واریز: ${PAYMENT_DEADLINE_HOURS} ساعت</b> (تا ساعت <b>${deadlineClock}</b> به وقت تهران)\n`
+        : '';
+
     const msg =
         `⚠️ <b>رسید پرداخت تایید نشد</b>\n` +
         `──────────────\n\n` +
         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `💵 <b>مبلغ:</b> <b>${formatToman(order.priceToman)} تومان</b>\n` +
-        `${reasonBlock}\n` +
+        `${reasonBlock}${deadlineNote}\n` +
         `لطفاً اطلاعات واریز را بررسی کرده و مجدداً روش پرداخت و رسید/کد پیگیری معتبر را ارسال فرمایید.`;
 
     try {
@@ -358,12 +370,104 @@ async function notifyAdminFamilyPaymentProof(order, { photoFileId = null, tracki
     }
 }
 
+/**
+ * یادآوری حدود ۳۰ دقیقه قبل از پایان مهلت ۲ ساعته پرداخت
+ */
+async function sendFamilyPaymentReminderMessage(order, minsLeft) {
+    const bot = getBotInstance();
+    if (!bot || !order.telegramChatId) return false;
+
+    const payInfo = await getCardAndCryptoInfo();
+    const deadlineClock = formatTehranTime(order.paymentDeadlineAt);
+    const minsFa = String(minsLeft).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
+
+    const msg =
+        `⏰ <b>یادآوری مهلت واریز سفارش جمنای فمیلی</b>\n` +
+        `──────────────\n\n` +
+        `🔖 <b>سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
+        `💵 <b>مبلغ:</b> <b>${formatToman(order.priceToman)} تومان</b>\n\n` +
+        `تنها حدود <b>${minsFa} دقیقه</b>${deadlineClock ? ` (تا ساعت <b>${deadlineClock}</b>)` : ''} از مهلت ۲ ساعته پرداخت باقی مانده است.\n` +
+        `لطفاً برای جلوگیری از لغو خودکار سفارش، مبلغ را واریز و رسید را ارسال فرمایید:`;
+
+    const buttons = [];
+    if (payInfo.cardEnabled) {
+        buttons.push([Markup.button.callback('💳 واریز کارت به کارت (شتاب)', `fam_pay_card_${order.orderId}`)]);
+    }
+    buttons.push([Markup.button.callback('🪙 پرداخت با تتر (USDT)', `fam_pay_crypto_${order.orderId}`)]);
+
+    try {
+        await bot.telegram.sendMessage(order.telegramChatId, msg, {
+            parse_mode: 'HTML',
+            ...Markup.inlineKeyboard(buttons)
+        });
+        return true;
+    } catch (err) {
+        console.error('sendFamilyPaymentReminderMessage error:', err.message);
+        return false;
+    }
+}
+
+/**
+ * اطلاع‌رسانی انقضای مهلت ۲ ساعته به مشتری و ادمین
+ */
+async function sendFamilyPaymentExpiredMessages(order) {
+    const bot = getBotInstance();
+    if (!bot) return false;
+    const adminId = getAdminId();
+
+    if (order.telegramChatId) {
+        const userMsg =
+            `⏰ <b>پایان مهلت ۲ ساعته واریز</b>\n` +
+            `──────────────\n\n` +
+            `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
+            `📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n\n` +
+            `مهلت ۲ ساعته واریز برای این سفارش به پایان رسید و سفارش به‌صورت خودکار لغو گردید.\n` +
+            `اگر همچنان قصد فعال‌سازی دارید یا مبلغ را واریز کرده‌اید، با پشتیبانی در ارتباط باشید تا مهلت شما تمدید شود.`;
+        try {
+            await bot.telegram.sendMessage(order.telegramChatId, userMsg, {
+                parse_mode: 'HTML',
+                ...Markup.inlineKeyboard([[Markup.button.callback('🏠 منوی اصلی', 'back_to_main')]])
+            });
+        } catch (err) {
+            console.error('sendFamilyPaymentExpiredMessages user error:', err.message);
+        }
+    }
+
+    if (adminId) {
+        const userHandle = order.telegramUsername ? `@${escapeHtml(order.telegramUsername)}` : 'ندارد';
+        const adminMsg =
+            `⏰ <b>انقضای مهلت ۲ ساعته پرداخت (لغو خودکار)</b>\n` +
+            `──────────────\n\n` +
+            `🔖 <b>سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
+            `📦 <b>پلن:</b> ${escapeHtml(order.planName)}\n` +
+            `💰 <b>مبلغ:</b> ${formatToman(order.priceToman)} تومان\n` +
+            `📧 <b>ایمیل (در صورت نیاز از گروه فمیلی حذف کنید):</b>\n👉 <code>${escapeHtml(order.customerEmail)}</code>\n` +
+            `👤 <b>کاربر:</b> ${userHandle} (<code>${order.telegramUserId || ''}</code>)\n\n` +
+            `⚠️ موجودی تا تایید حذف ایمیل توسط شما برگردانده نشده است:`;
+        try {
+            await bot.telegram.sendMessage(adminId, adminMsg, {
+                parse_mode: 'HTML',
+                ...Markup.inlineKeyboard([
+                    [Markup.button.callback('🔄 تمدید ۲ ساعت دیگر', `fam_adm_extend_${order.orderId}`)],
+                    [Markup.button.callback('♻️ حذف شد — برگشت ۱ عدد به موجودی', `fam_adm_restock_${order.orderId}`)]
+                ])
+            });
+        } catch (err) {
+            console.error('sendFamilyPaymentExpiredMessages admin error:', err.message);
+        }
+    }
+
+    return true;
+}
+
 module.exports = {
     notifyAdminNewFamilyOrder,
     sendFamilyActivationMessage,
     sendFamilyProRejectedMessage,
     sendFamilyPaymentRequestMessage,
     sendFamilyPaymentRejectedMessage,
+    sendFamilyPaymentReminderMessage,
+    sendFamilyPaymentExpiredMessages,
     sendFamilyCompletedMessage,
     sendFamilyCancelledMessage,
     notifyAdminProProof,

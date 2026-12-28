@@ -8,6 +8,7 @@ const {
     getFamilyOrderByOrderId,
     getDefaultInstructions,
     getEffectiveInstructions,
+    setOrderWaitingPayment,
     createFamilyOrder,
     restoreOrderStock
 } = require('../services/familyService');
@@ -372,16 +373,7 @@ exports.adminApprovePro = async (req, res) => {
             return res.status(400).json({ success: false, message: 'این سفارش بسته شده است.' });
         }
 
-        const db = getDb();
-        await db.run(
-            `UPDATE family_orders
-             SET status = 'WAITING_PAYMENT', pro_approved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-             WHERE order_id = ?`,
-            [orderId]
-        );
-        saveDatabase();
-
-        const updated = await getFamilyOrderByOrderId(orderId);
+        const updated = await setOrderWaitingPayment(orderId, { setProApproved: true });
         const telegramSent = await sendFamilyPaymentRequestMessage(updated);
 
         res.json({
@@ -389,8 +381,8 @@ exports.adminApprovePro = async (req, res) => {
             telegramSent,
             order: updated,
             message: telegramSent
-                ? 'پرو شدن اکانت تایید شد و پیام درخواست واریز برای کاربر در تلگرام ارسال گردید.'
-                : 'تایید ثبت شد. کاربر پس از باز کردن ربات تلگرام پیام درخواست واریز را دریافت می‌کند.'
+                ? 'پرو شدن اکانت تایید شد و پیام درخواست واریز (با مهلت ۲ ساعته) برای کاربر در تلگرام ارسال گردید.'
+                : 'تایید ثبت شد و مهلت ۲ ساعته آغاز گردید.'
         });
     } catch (error) {
         console.error('adminApproveFamilyPro error:', error);
@@ -478,27 +470,61 @@ exports.adminRejectPayment = async (req, res) => {
             return res.status(400).json({ success: false, message: 'این سفارش بسته شده است.' });
         }
 
-        const db = getDb();
-        await db.run(
-            `UPDATE family_orders
-             SET status = 'WAITING_PAYMENT', admin_note = ?, updated_at = CURRENT_TIMESTAMP
-             WHERE order_id = ?`,
-            [(reason || '').trim(), orderId]
-        );
-        saveDatabase();
-
-        const updated = await getFamilyOrderByOrderId(orderId);
+        const updated = await setOrderWaitingPayment(orderId, { adminNote: (reason || '').trim() });
         const telegramSent = await sendFamilyPaymentRejectedMessage(updated, reason);
 
         res.json({
             success: true,
             telegramSent,
             order: updated,
-            message: telegramSent ? 'رسید رد شد و به کاربر اطلاع داده شد.' : 'رسید رد شد.'
+            message: telegramSent ? 'رسید رد شد و مهلت ۲ ساعته جدید به کاربر اطلاع داده شد.' : 'رسید رد شد.'
         });
     } catch (error) {
         console.error('adminRejectFamilyPayment error:', error);
         res.status(500).json({ success: false, message: 'خطا در رد رسید پرداخت' });
+    }
+};
+
+exports.adminExtendPayment = async (req, res) => {
+    try {
+        const { orderId } = req.params;
+        const order = await getFamilyOrderByOrderId(orderId);
+        if (!order) return res.status(404).json({ success: false, message: 'سفارش یافت نشد.' });
+        if (order.status === 'COMPLETED') {
+            return res.status(400).json({ success: false, message: 'سفارش تکمیل‌شده نیاز به تمدید ندارد.' });
+        }
+        const updated = await setOrderWaitingPayment(orderId, { adminNote: '' });
+        const telegramSent = await sendFamilyPaymentRequestMessage(updated);
+        res.json({
+            success: true,
+            telegramSent,
+            order: updated,
+            message: 'مهلت واریز ۲ ساعت دیگر تمدید شد.'
+        });
+    } catch (error) {
+        console.error('adminExtendPayment error:', error);
+        res.status(500).json({ success: false, message: 'خطا در تمدید مهلت واریز' });
+    }
+};
+
+exports.adminRestockOrder = async (req, res) => {
+    try {
+        const { orderId } = req.params;
+        const order = await getFamilyOrderByOrderId(orderId);
+        if (!order) return res.status(404).json({ success: false, message: 'سفارش یافت نشد.' });
+        if (order.status !== 'CANCELLED') {
+            return res.status(400).json({ success: false, message: 'بازگرداندن موجودی فقط برای سفارش لغو‌شده مجاز است.' });
+        }
+        const restored = await restoreOrderStock(orderId);
+        saveDatabase();
+        res.json({
+            success: true,
+            restored,
+            message: restored ? '۱ عدد به موجودی پلن بازگردانده شد.' : 'موجودی این سفارش قبلاً بازگردانده شده بود.'
+        });
+    } catch (error) {
+        console.error('adminRestockOrder error:', error);
+        res.status(500).json({ success: false, message: 'خطا در بازگرداندن موجودی' });
     }
 };
 

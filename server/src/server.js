@@ -114,6 +114,9 @@ async function start() {
     // Launch Telegram Bot
     initTelegramBot();
 
+    // Start 2-hour payment deadline reminder & auto-expiry worker
+    require('./services/familyDeadlineWorker').startFamilyDeadlineWorker();
+
     const PORT = process.env.PORT || 5000;
     app.listen(PORT, '0.0.0.0', () => {
         const providerService = require('./services/providerService');

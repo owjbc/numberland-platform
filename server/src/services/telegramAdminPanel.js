@@ -4,6 +4,8 @@ const {
     STATUS_LABELS_FA,
     escapeHtml,
     formatToman,
+    formatTehranTime,
+    formatRemainingTimeFa,
     formatCardDashed,
     parseNumericInput,
     toEnglishDigits,
@@ -225,6 +227,9 @@ async function sendAdminOrderDetail(ctx, orderId, isEdit = true) {
         `📧 <b>ایمیل مشتری:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
         `👤 <b>تلگرام:</b> ${tgLine}\n` +
         `📌 <b>وضعیت:</b> <b>${escapeHtml(STATUS_LABELS_FA[order.status] || order.status)}</b>\n` +
+        (order.status === 'WAITING_PAYMENT' && order.paymentDeadlineAt
+            ? `⏰ <b>مهلت واریز:</b> تا ساعت <b>${formatTehranTime(order.paymentDeadlineAt)}</b> (${formatRemainingTimeFa(order.paymentDeadlineAt)})\n`
+            : '') +
         (order.paymentTrackingCode ? `🔢 <b>کد پیگیری/TXID:</b> <code>${escapeHtml(order.paymentTrackingCode)}</code>\n` : '');
 
     const buttons = [];
@@ -247,7 +252,11 @@ async function sendAdminOrderDetail(ctx, orderId, isEdit = true) {
     } else if (order.status === 'WAITING_PRO_PROOF') {
         buttons.push([Markup.button.callback('📤 ارسال مجدد راهنمای فعال‌سازی', `fam_adm_activate_${order.orderId}`)]);
     } else if (order.status === 'WAITING_PAYMENT') {
+        buttons.push([Markup.button.callback('🔄 تمدید مهلت واریز (۲ ساعت)', `fam_adm_extend_${order.orderId}`)]);
         buttons.push([Markup.button.callback('📤 ارسال مجدد درخواست واریز', `fam_adm_approvepro_${order.orderId}`)]);
+    } else if (order.status === 'CANCELLED' && order.stockReserved) {
+        buttons.push([Markup.button.callback('🔄 تمدید ۲ ساعت دیگر', `fam_adm_extend_${order.orderId}`)]);
+        buttons.push([Markup.button.callback('♻️ برگشت ۱ عدد به موجودی', `fam_adm_restock_${order.orderId}`)]);
     }
 
     if (!['COMPLETED', 'CANCELLED'].includes(order.status)) {

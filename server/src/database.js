@@ -224,6 +224,8 @@ async function initPostgresSchema() {
             payment_amount_usd NUMERIC(15, 2),
             payment_submitted_at TIMESTAMP,
             paid_at TIMESTAMP,
+            payment_deadline_at TIMESTAMP,
+            payment_reminder_sent BOOLEAN DEFAULT FALSE,
             admin_note TEXT,
             telegram_user_id BIGINT,
             telegram_chat_id BIGINT,
@@ -300,7 +302,9 @@ async function initPostgresSchema() {
         'ALTER TABLE transactions ADD COLUMN IF NOT EXISTS admin_note TEXT',
         'ALTER TABLE transactions ADD COLUMN IF NOT EXISTS telegram_chat_id BIGINT',
         'ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_id BIGINT UNIQUE',
-        'ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_username TEXT'
+        'ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_username TEXT',
+        'ALTER TABLE family_orders ADD COLUMN IF NOT EXISTS payment_deadline_at TIMESTAMP',
+        'ALTER TABLE family_orders ADD COLUMN IF NOT EXISTS payment_reminder_sent BOOLEAN DEFAULT FALSE'
     ];
     for (const q of alterQueries) {
         try {
@@ -403,6 +407,8 @@ async function initSqlite() {
             payment_amount_usd REAL,
             payment_submitted_at TEXT,
             paid_at TEXT,
+            payment_deadline_at TEXT,
+            payment_reminder_sent INTEGER DEFAULT 0,
             admin_note TEXT,
             telegram_user_id INTEGER,
             telegram_chat_id INTEGER,

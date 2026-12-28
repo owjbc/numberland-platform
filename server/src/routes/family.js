@@ -22,6 +22,8 @@ router.post('/admin/orders/:orderId/approve-pro', authController.authenticate, a
 router.post('/admin/orders/:orderId/reject-pro', authController.authenticate, authController.requireAdmin, familyController.adminRejectPro);
 router.post('/admin/orders/:orderId/approve-payment', authController.authenticate, authController.requireAdmin, familyController.adminApprovePayment);
 router.post('/admin/orders/:orderId/reject-payment', authController.authenticate, authController.requireAdmin, familyController.adminRejectPayment);
+router.post('/admin/orders/:orderId/extend-payment', authController.authenticate, authController.requireAdmin, familyController.adminExtendPayment);
+router.post('/admin/orders/:orderId/restock', authController.authenticate, authController.requireAdmin, familyController.adminRestockOrder);
 router.post('/admin/orders/:orderId/cancel', authController.authenticate, authController.requireAdmin, familyController.adminCancelOrder);
 router.get('/admin/photo/:fileId', authController.authenticate, authController.requireAdmin, familyController.adminGetTelegramPhoto);
 
