@@ -1,6 +1,31 @@
 const { Telegraf, Markup } = require('telegraf');
 const { getDb, saveDatabase } = require('../database');
 const paymentService = require('./paymentService');
+const {
+    STATUS_LABELS_FA,
+    escapeHtml,
+    formatToman,
+    isValidEmail,
+    getEffectiveInstructions,
+    getFamilyPlans,
+    getFamilyPlanById,
+    getFamilyOrderByOrderId,
+    getLatestOrderByTelegramStatus,
+    getCardAndCryptoInfo,
+    createFamilyOrder,
+    restoreOrderStock
+} = require('./familyService');
+const {
+    notifyAdminNewFamilyOrder,
+    sendFamilyActivationMessage,
+    sendFamilyProRejectedMessage,
+    sendFamilyPaymentRequestMessage,
+    sendFamilyPaymentRejectedMessage,
+    sendFamilyCompletedMessage,
+    sendFamilyCancelledMessage,
+    notifyAdminProProof,
+    notifyAdminFamilyPaymentProof
+} = require('./familyNotifier');
 
 let bot = null;
 
@@ -51,10 +76,180 @@ async function getOrCreateTelegramUser(ctx) {
  */
 function getMainKeyboard() {
     return Markup.keyboard([
-        ['🛡 خرید ویندسکرایب', '💎 خرید جمنای پرو'],
-        ['💰 موجودی و شارژ', '📋 سوابق سفارش‌ها'],
-        ['☎️ پشتیبانی و راهنما', '🏠 منوی اصلی']
+        ['👨‍👩‍👧‍👦 اکانت‌های فمیلی', '💎 خرید جمنای پرو'],
+        ['🛡 خرید ویندسکرایب', '💰 موجودی و شارژ'],
+        ['📋 سوابق سفارش‌ها', '☎️ پشتیبانی و راهنما']
     ]).resize();
+}
+
+/**
+ * نمایش امن نتیجه تصمیم ادمین روی پیام تلگرام و حذف دکمه‌ها برای جلوگیری از کلیک مجدد
+ */
+async function appendAdminDecision(ctx, noteHtml) {
+    const isPhoto = !!ctx.callbackQuery?.message?.photo;
+    if (isPhoto) {
+        try {
+            await ctx.editMessageCaption(
+                `${escapeHtml(ctx.callbackQuery.message.caption || '')}${noteHtml}`,
+                { parse_mode: 'HTML', reply_markup: { inline_keyboard: [] } }
+            );
+            return;
+        } catch (e) {}
+    }
+    try {
+        await ctx.editMessageText(
+            `${escapeHtml(ctx.callbackQuery?.message?.text || '')}${noteHtml}`,
+            { parse_mode: 'HTML', reply_markup: { inline_keyboard: [] } }
+        );
+    } catch (e) {}
+}
+
+/**
+ * نمایش منوی خرید اکانت‌های فمیلی (۲، ۴ و ۶ میلیونی با موجودی عددی زنده)
+ */
+async function handleFamilyMenu(ctx) {
+    try {
+        userStates.delete(ctx.from.id);
+        const { plans, totalStock } = await getFamilyPlans({ includeInactive: false });
+
+        let msg = `👨‍👩‍👧‍👦 <b>سفارش اکانت‌های فمیلی (پرداخت پس از پرو شدن!)</b>\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `📦 <b>موجودی کل فعلی:</b> <b>${totalStock} اکانت فمیلی آماده</b>\n\n` +
+            `✨ <b>فرآیند خرید مطمئن (اول فعال‌سازی، بعد پرداخت):</b>\n` +
+            `۱️⃣ پلن مورد نظرتان را انتخاب کرده و <b>ایمیل</b> خود را ارسال می‌کنید.\n` +
+            `۲️⃣ اکانتتان را فعال می‌کنیم و <b>راهنمای فعال‌سازی</b> همینجا ارسال می‌شود.\n` +
+            `۳️⃣ بعد از اینکه اکانتتان <b>پرو شد</b>، یک <b>عکس (اسکرین‌شات)</b> ارسال می‌کنید.\n` +
+            `۴️⃣ پس از تایید ما، <b>مبلغ را واریز</b> می‌کنید! ✅\n\n` +
+            `👇 <i>یکی از پلن‌های زیر را انتخاب نمایید:</i>`;
+
+        if (plans.length === 0) {
+            msg += `\n\n⚠️ در حال حاضر هیچ پلن فعالی تعریف نشده است.`;
+            return ctx.reply(msg, {
+                parse_mode: 'HTML',
+                ...getMainKeyboard(),
+                ...Markup.inlineKeyboard([[Markup.button.callback('🔙 بازگشت به منوی اصلی', 'back_to_main')]])
+            });
+        }
+
+        const buttons = plans.map(plan => {
+            const label = plan.stockCount > 0
+                ? `${plan.name} — ${formatToman(plan.priceToman)} ت (${plan.stockCount} عدد)`
+                : `${plan.name} — ناموجود (۰ عدد)`;
+            return [Markup.button.callback(label, `fam_plan_${plan.id}`)];
+        });
+        buttons.push([Markup.button.callback('🔙 بازگشت به منوی اصلی', 'back_to_main')]);
+
+        await ctx.reply(msg, {
+            parse_mode: 'HTML',
+            ...getMainKeyboard(),
+            ...Markup.inlineKeyboard(buttons)
+        });
+    } catch (err) {
+        console.error('handleFamilyMenu error:', err);
+        ctx.reply('خطا در دریافت لیست اکانت‌های فمیلی.');
+    }
+}
+
+/**
+ * شروع فرآیند دریافت ایمیل برای یک پلن فمیلی
+ */
+async function startFamilyEmailPrompt(ctx, planId) {
+    try {
+        const plan = await getFamilyPlanById(planId);
+        if (!plan || !plan.isActive) {
+            return ctx.reply('⚠️ این پلن در حال حاضر غیرفعال یا نامعتبر است.', getMainKeyboard());
+        }
+        if (plan.stockCount <= 0) {
+            return ctx.reply(
+                `⚠️ موجودی <b>${escapeHtml(plan.name)}</b> در حال حاضر به اتمام رسیده است.\nمی‌توانید پلن دیگری را انتخاب کنید.`,
+                {
+                    parse_mode: 'HTML',
+                    ...Markup.inlineKeyboard([
+                        [Markup.button.callback('👨‍👩‍👧‍👦 مشاهده سایر پلن‌های فمیلی', 'action_family_menu')],
+                        [Markup.button.callback('🏠 منوی اصلی', 'back_to_main')]
+                    ])
+                }
+            );
+        }
+
+        userStates.set(ctx.from.id, {
+            action: 'WAITING_FAMILY_EMAIL',
+            planId: plan.id,
+            planName: plan.name,
+            priceToman: plan.priceToman
+        });
+
+        const msg =
+            `📦 <b>${escapeHtml(plan.name)}</b>\n` +
+            `💰 مبلغ (پس از پرو شدن اکانت): <b>${formatToman(plan.priceToman)} تومان</b>\n` +
+            `📊 موجودی فعلی این پلن: <b>${plan.stockCount} عدد</b>\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `📧 <b>لطفاً ایمیل (Gmail) خود را ارسال فرمایید:</b>\n` +
+            `<i>مثال: example@gmail.com</i>\n\n` +
+            `💡 <i>فعلاً هیچ مبلغی واریز نمی‌کنید! پس از فعال‌سازی و ارسال عکس پرو شدن اکانت، هزینه دریافت می‌شود.</i>`;
+
+        await ctx.reply(msg, {
+            parse_mode: 'HTML',
+            ...getMainKeyboard(),
+            ...Markup.inlineKeyboard([
+                [Markup.button.callback('❌ انصراف و بازگشت', 'cancel_invoice')]
+            ])
+        });
+    } catch (err) {
+        console.error('startFamilyEmailPrompt error:', err);
+        ctx.reply('خطا در شروع سفارش فمیلی.');
+    }
+}
+
+/**
+ * نمایش وضعیت فعلی یک سفارش فمیلی و دکمه اقدام متناسب (مثلاً پس از لینک دیپ‌لینک از سایت)
+ */
+async function showFamilyOrderCurrentStep(ctx, order) {
+    const statusLabel = STATUS_LABELS_FA[order.status] || order.status;
+    let body =
+        `👨‍👩‍👧‍👦 <b>وضعیت سفارش اکانت فمیلی</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
+        `📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
+        `📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
+        `💰 <b>مبلغ:</b> <b>${formatToman(order.priceToman)} تومان</b>\n` +
+        `📌 <b>وضعیت:</b> <b>${escapeHtml(statusLabel)}</b>\n`;
+
+    const buttons = [];
+
+    if (order.status === 'WAITING_ACTIVATION') {
+        body += `\n⏳ سفارش شما ثبت شده است. به محض فعال‌سازی، راهنمای فعال‌سازی همینجا ارسال می‌شود. فعلاً نیازی به پرداخت نیست!`;
+    } else if (order.status === 'WAITING_PRO_PROOF') {
+        if (order.activationGuideSent) {
+            body += `\n📌 <b>راهنمای فعال‌سازی:</b>\n${escapeHtml(order.activationGuideSent)}\n`;
+        }
+        body += `\n📸 <b>پس از پرو شدن اکانت، عکس (اسکرین‌شات) پرو شدن را همینجا ارسال کنید.</b>`;
+        buttons.push([Markup.button.callback('📸 ارسال عکس پرو شدن اکانت', `fam_send_proof_${order.orderId}`)]);
+    } else if (order.status === 'PRO_PROOF_PENDING_REVIEW') {
+        body += `\n⏳ عکس پرو شدن اکانت دریافت شده و در حال بررسی توسط مدیریت است. پس از تایید، مشخصات پرداخت ارسال می‌شود.`;
+    } else if (order.status === 'WAITING_PAYMENT') {
+        const payInfo = await getCardAndCryptoInfo();
+        const priceUsd = payInfo.rate > 0 ? (order.priceToman / payInfo.rate).toFixed(2) : '0.00';
+        body += `\n✅ <b>اکانت شما پرو شده است!</b> لطفاً مبلغ <b>${formatToman(order.priceToman)} تومان</b> (≈ ${priceUsd} USDT) را از یکی از روش‌های زیر واریز نمایید:`;
+        if (payInfo.cardEnabled) {
+            buttons.push([Markup.button.callback('💳 واریز کارت به کارت (شتاب)', `fam_pay_card_${order.orderId}`)]);
+        }
+        buttons.push([Markup.button.callback('🪙 پرداخت با تتر (USDT)', `fam_pay_crypto_${order.orderId}`)]);
+    } else if (order.status === 'PAYMENT_PENDING_REVIEW') {
+        body += `\n⏳ رسید پرداخت شما در صف بررسی و تایید نهایی مدیریت قرار دارد.`;
+    } else if (order.status === 'COMPLETED') {
+        body += `\n🎉 این سفارش با موفقیت تایید و تکمیل شده است!`;
+    } else if (order.status === 'CANCELLED') {
+        body += `\n❌ این سفارش لغو شده است.`;
+    }
+
+    buttons.push([Markup.button.callback('🏠 بازگشت به منوی اصلی', 'back_to_main')]);
+
+    await ctx.reply(body, {
+        parse_mode: 'HTML',
+        ...getMainKeyboard(),
+        ...Markup.inlineKeyboard(buttons)
+    });
 }
 
 /**
@@ -78,6 +273,7 @@ async function sendMainMenu(ctx, isEdit = false) {
         const welcomeHtml = `✨ <b>به سامانه هوشمند سیم‌جت خوش آمدید</b>\n` +
             `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
             `🚀 <b>ارائه‌دهنده سرویس‌های قانونی و بین‌المللی:</b>\n` +
+            `▫️ <b>اکانت‌های فمیلی (۲، ۴ و ۶ میلیون تومان):</b> اول فعال‌سازی و تایید پرو شدن، بعد پرداخت!\n` +
             `▫️ <b>فیلترشکن ویندسکرایب Pro:</b> اتصال همزمان ۱۰ تا ۱۵ کاربر بدون محدودیت + ترافیک نامحدود\n` +
             `▫️ <b>اکانت جمنای پرو ۱۸ ماهه:</b> مدل‌های 4 Argon و 3.1 Pro + ۲ تا ۵ ترابایت ابری Google Drive\n\n` +
             `╭ 👤 <b>حساب کاربری:</b> ${name}\n` +
@@ -90,6 +286,7 @@ async function sendMainMenu(ctx, isEdit = false) {
                 await ctx.editMessageText(welcomeHtml, {
                     parse_mode: 'HTML',
                     ...Markup.inlineKeyboard([
+                        [Markup.button.callback('👨‍👩‍👧‍👦 اکانت‌های فمیلی (پرداخت پس از پرو)', 'action_family_menu')],
                         [
                             Markup.button.callback('🛡 ویندسکرایب', 'action_buy_menu'),
                             Markup.button.callback('💎 جمنای پرو ۱۸ ماهه', 'action_buy_gemini')
@@ -322,13 +519,20 @@ async function handleOrders(ctx) {
             [user.id]
         );
 
+        const familyOrdersRes = await db.exec(
+            'SELECT order_id, plan_name, customer_email, price_toman, status, created_at FROM family_orders WHERE user_id = ? OR telegram_user_id = ? ORDER BY id DESC LIMIT 5',
+            [user.id, ctx.from.id]
+        );
+
         const hasWs = wsOrdersRes.length > 0 && wsOrdersRes[0].values.length > 0;
         const hasGemini = geminiOrdersRes.length > 0 && geminiOrdersRes[0].values.length > 0;
+        const hasFamily = familyOrdersRes.length > 0 && familyOrdersRes[0].values.length > 0;
 
-        if (!hasWs && !hasGemini) {
+        if (!hasWs && !hasGemini && !hasFamily) {
             return ctx.reply('شما هنوز هیچ سفارشی در سیستم ثبت نکرده‌اید.', {
                 ...getMainKeyboard(),
                 ...Markup.inlineKeyboard([
+                    [Markup.button.callback('👨‍👩‍👧‍👦 اکانت‌های فمیلی', 'action_family_menu')],
                     [
                         Markup.button.callback('🛡 ویندسکرایب', 'action_buy_menu'),
                         Markup.button.callback('💎 جمنای پرو', 'action_buy_gemini')
@@ -340,6 +544,21 @@ async function handleOrders(ctx) {
 
         let msg = `📋 <b>سوابق سفارش‌های شما</b>\n` +
             `━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+
+        if (hasFamily) {
+            msg += `👨‍👩‍👧‍👦 <b>سفارش‌های اکانت فمیلی:</b>\n`;
+            for (const order of familyOrdersRes[0].values) {
+                const [orderId, planName, customerEmail, priceToman, status, createdAt] = order;
+                const dateStr = new Date(createdAt).toLocaleDateString('fa-IR');
+                const statusLabel = STATUS_LABELS_FA[status] || status;
+                msg += `🔖 <code>${escapeHtml(orderId)}</code> (${dateStr})\n` +
+                    `📦 <b>پلن:</b> ${escapeHtml(planName)}\n` +
+                    `📧 <b>ایمیل:</b> <code>${escapeHtml(customerEmail)}</code>\n` +
+                    `💰 <b>مبلغ:</b> <b>${formatToman(priceToman)} تومان</b>\n` +
+                    `📌 <b>وضعیت:</b> ${escapeHtml(statusLabel)}\n` +
+                    `▫️▫️▫️▫️▫️▫️▫️▫️▫️▫️\n\n`;
+            }
+        }
 
         if (hasGemini) {
             msg += `💎 <b>اکانت‌های جمنای پرو ۱۸ ماهه:</b>\n`;
@@ -422,6 +641,7 @@ function initTelegramBot() {
         // تنظیم دستورات رسمی تلگرام (دکمه دائمی Menu کنار کادر پیام)
         bot.telegram.setMyCommands([
             { command: 'start', description: '🏠 شروع مجدد و منوی اصلی' },
+            { command: 'family', description: '👨‍👩‍👧‍👦 سفارش اکانت فمیلی (پرداخت پس از پرو)' },
             { command: 'gemini', description: '💎 خرید اکانت جمنای پرو ۱۸ ماهه' },
             { command: 'windscribe', description: '🛡 خرید اکانت ویندسکرایب' },
             { command: 'wallet', description: '💰 موجودی و شارژ کیف‌پول' },
@@ -432,8 +652,44 @@ function initTelegramBot() {
             console.warn('Could not set telegram commands:', err.message);
         });
 
-        // ۱. دستورات شروع و منوی اصلی
-        bot.start((ctx) => sendMainMenu(ctx));
+        // ۱. دستورات شروع و منوی اصلی (با پشتیبانی از دیپ‌لینک اکانت فمیلی از وب‌سایت)
+        bot.start(async (ctx) => {
+            const payload = (ctx.startPayload || ((ctx.message?.text || '').split(' ')[1]) || '').trim();
+            if (payload.startsWith('famplan_')) {
+                await getOrCreateTelegramUser(ctx);
+                const planId = parseInt(payload.replace('famplan_', ''), 10);
+                if (planId) {
+                    return startFamilyEmailPrompt(ctx, planId);
+                }
+            } else if (payload.startsWith('fam_')) {
+                const tgUser = await getOrCreateTelegramUser(ctx);
+                const orderId = payload.replace('fam_', '').trim();
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) {
+                    await ctx.reply('⚠️ سفارش مورد نظر یافت نشد.', getMainKeyboard());
+                    return sendMainMenu(ctx);
+                }
+                // امنیت: اتصال سفارش فقط اگر قبلاً متصل نشده یا متعلق به همین کاربر/ادمین باشد
+                if (order.telegramUserId && String(order.telegramUserId) !== String(ctx.from.id) && ctx.from.id !== adminId) {
+                    await ctx.reply('⛔️ این سفارش متعلق به حساب تلگرام دیگری است.', getMainKeyboard());
+                    return sendMainMenu(ctx);
+                }
+                if (!order.telegramChatId) {
+                    const db = getDb();
+                    await db.run(
+                        `UPDATE family_orders
+                         SET telegram_user_id = ?, telegram_chat_id = ?, telegram_username = ?, updated_at = CURRENT_TIMESTAMP
+                         WHERE order_id = ?`,
+                        [ctx.from.id, ctx.chat.id, ctx.from.username || '', orderId]
+                    );
+                    saveDatabase();
+                    const updated = await getFamilyOrderByOrderId(orderId);
+                    return showFamilyOrderCurrentStep(ctx, updated);
+                }
+                return showFamilyOrderCurrentStep(ctx, order);
+            }
+            return sendMainMenu(ctx);
+        });
         bot.command('menu', (ctx) => sendMainMenu(ctx));
         bot.hears(/^(🏠\s*)?(بازگشت به منوی اصلی|منوی اصلی|استارت|شروع)$/i, (ctx) => sendMainMenu(ctx));
         bot.action('back_to_main', async (ctx) => {
@@ -449,14 +705,391 @@ function initTelegramBot() {
             return sendMainMenu(ctx);
         });
         bot.action('cancel_invoice', async (ctx) => {
-            await ctx.answerCbQuery('فاکتور لغو شد');
+            await ctx.answerCbQuery('عملیات لغو شد');
             userStates.delete(ctx.from.id);
-            await ctx.reply('❌ فاکتور لغو شد و به منوی اصلی بازگشتید.', getMainKeyboard());
+            await ctx.reply('❌ عملیات لغو شد و به منوی اصلی بازگشتید.', getMainKeyboard());
             return sendMainMenu(ctx);
         });
 
+        const menuGuard = (handler) => (ctx, next) => {
+            const st = userStates.get(ctx.from?.id);
+            const txt = (ctx.message?.text || '').trim();
+            const isExactButton = /^(👨‍👩‍👧‍👦|🛡|💎|💰|📋|☎️|🏠)/.test(txt);
+            if (!isExactButton && (st?.action === 'WAITING_FAMILY_EMAIL' || st?.action === 'ADMIN_WAITING_FAM_GUIDE')) {
+                return next();
+            }
+            return handler(ctx);
+        };
+
+        // ۲.۵ اکانت‌های فمیلی (۲، ۴ و ۶ میلیونی — پرداخت پس از پرو شدن)
+        bot.hears(/(فمیلی|family)/i, menuGuard(handleFamilyMenu));
+        bot.command(['family', 'buy_family'], handleFamilyMenu);
+        bot.action('action_family_menu', async (ctx) => {
+            await ctx.answerCbQuery();
+            return handleFamilyMenu(ctx);
+        });
+
+        // انتخاب یک پلن فمیلی و درخواست ایمیل
+        bot.action(/^fam_plan_(\d+)$/, async (ctx) => {
+            await ctx.answerCbQuery();
+            await getOrCreateTelegramUser(ctx);
+            const planId = parseInt(ctx.match[1], 10);
+            return startFamilyEmailPrompt(ctx, planId);
+        });
+
+        // کاربر دکمه «ارسال عکس پرو شدن» را می‌زند
+        bot.action(/^fam_send_proof_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                await ctx.answerCbQuery();
+                const orderId = ctx.match[1];
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) return ctx.reply('⚠️ سفارش یافت نشد.', getMainKeyboard());
+                if (order.telegramUserId && String(order.telegramUserId) !== String(ctx.from.id) && ctx.from.id !== adminId) {
+                    return ctx.reply('⛔️ دسترسی غیرمجاز.', getMainKeyboard());
+                }
+                if (order.status !== 'WAITING_PRO_PROOF') {
+                    return showFamilyOrderCurrentStep(ctx, order);
+                }
+
+                userStates.set(ctx.from.id, {
+                    action: 'WAITING_FAMILY_PRO_PHOTO',
+                    orderId
+                });
+
+                await ctx.reply(
+                    `📸 <b>ارسال عکس پرو شدن اکانت</b>\n` +
+                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `🔖 سفارش: <code>${escapeHtml(orderId)}</code>\n` +
+                    `📧 ایمیل: <code>${escapeHtml(order.customerEmail)}</code>\n\n` +
+                    `لطفاً یک <b>تصویر (اسکرین‌شات)</b> واضح از صفحه پرو شدن اکانت خود همینجا ارسال کنید.`,
+                    {
+                        parse_mode: 'HTML',
+                        ...Markup.inlineKeyboard([[Markup.button.callback('❌ انصراف', 'cancel_invoice')]])
+                    }
+                );
+            } catch (err) {
+                console.error('fam_send_proof error:', err);
+            }
+        });
+
+        // کاربر پس از تایید پرو شدن، پرداخت کارت به کارت را انتخاب می‌کند
+        bot.action(/^fam_pay_card_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                await ctx.answerCbQuery();
+                const orderId = ctx.match[1];
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) return ctx.reply('⚠️ سفارش یافت نشد.', getMainKeyboard());
+                if (order.telegramUserId && String(order.telegramUserId) !== String(ctx.from.id) && ctx.from.id !== adminId) {
+                    return ctx.reply('⛔️ دسترسی غیرمجاز.', getMainKeyboard());
+                }
+                if (order.status !== 'WAITING_PAYMENT') {
+                    return showFamilyOrderCurrentStep(ctx, order);
+                }
+
+                const payInfo = await getCardAndCryptoInfo();
+                if (!payInfo.cardEnabled) {
+                    return ctx.reply('⚠️ واریز کارت به کارت موقتاً غیرفعال است. لطفاً از پرداخت تتر (USDT) استفاده فرمایید.');
+                }
+
+                const db = getDb();
+                await db.run(
+                    "UPDATE family_orders SET payment_method = 'card', updated_at = CURRENT_TIMESTAMP WHERE order_id = ?",
+                    [orderId]
+                );
+                saveDatabase();
+
+                userStates.set(ctx.from.id, {
+                    action: 'WAITING_FAMILY_PAYMENT_PROOF',
+                    orderId,
+                    method: 'card',
+                    priceToman: order.priceToman
+                });
+
+                const msg =
+                    `💳 <b>پرداخت کارت به کارت سفارش اکانت فمیلی</b>\n` +
+                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `🔖 سفارش: <code>${escapeHtml(orderId)}</code>\n` +
+                    `💵 <b>مبلغ دقیق قابل انتقال:</b>\n` +
+                    `👉 <b><code>${formatToman(order.priceToman)} تومان</code></b>\n\n` +
+                    `🏦 <b>مشخصات حساب مقصد:</b>\n` +
+                    `▫️ بانک: <b>${escapeHtml(payInfo.bankName)}</b>\n` +
+                    `▫️ به نام: <b>${escapeHtml(payInfo.cardHolder)}</b>\n` +
+                    `▫️ شماره کارت (لمس برای کپی):\n` +
+                    `👉 <code>${payInfo.cardNumber}</code>\n\n` +
+                    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    `📸 پس از واریز، <b>عکس رسید</b> یا <b>کد پیگیری بانکی</b> را همینجا ارسال فرمایید.`;
+
+                await ctx.reply(msg, {
+                    parse_mode: 'HTML',
+                    ...getMainKeyboard(),
+                    ...Markup.inlineKeyboard([[Markup.button.callback('❌ انصراف', 'cancel_invoice')]])
+                });
+            } catch (err) {
+                console.error('fam_pay_card error:', err);
+                ctx.reply('خطا در نمایش اطلاعات کارت.');
+            }
+        });
+
+        // کاربر پس از تایید پرو شدن، پرداخت تتر (USDT) را انتخاب می‌کند
+        bot.action(/^fam_pay_crypto_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                await ctx.answerCbQuery();
+                const orderId = ctx.match[1];
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) return ctx.reply('⚠️ سفارش یافت نشد.', getMainKeyboard());
+                if (order.telegramUserId && String(order.telegramUserId) !== String(ctx.from.id) && ctx.from.id !== adminId) {
+                    return ctx.reply('⛔️ دسترسی غیرمجاز.', getMainKeyboard());
+                }
+                if (order.status !== 'WAITING_PAYMENT') {
+                    return showFamilyOrderCurrentStep(ctx, order);
+                }
+
+                const payInfo = await getCardAndCryptoInfo();
+                const amountUsd = payInfo.rate > 0 ? parseFloat((order.priceToman / payInfo.rate).toFixed(2)) : 0;
+
+                const db = getDb();
+                await db.run(
+                    "UPDATE family_orders SET payment_method = 'crypto', payment_amount_usd = ?, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?",
+                    [amountUsd, orderId]
+                );
+                saveDatabase();
+
+                userStates.set(ctx.from.id, {
+                    action: 'WAITING_FAMILY_PAYMENT_PROOF',
+                    orderId,
+                    method: 'crypto',
+                    priceToman: order.priceToman,
+                    amountUsd
+                });
+
+                const msg =
+                    `🪙 <b>پرداخت با تتر (USDT) سفارش اکانت فمیلی</b>\n` +
+                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `🔖 سفارش: <code>${escapeHtml(orderId)}</code>\n` +
+                    `💵 <b>مبلغ قابل انتقال:</b> <b><code>${amountUsd.toFixed(2)} USDT</code></b>\n` +
+                    `<i>(معادل ${formatToman(order.priceToman)} تومان با نرخ لحظه‌ای ${formatToman(payInfo.rate)} تومان)</i>\n\n` +
+                    `⚡️ <b>شبکه BSC (BEP20 - کارمزد کم):</b>\n👉 <code>${payInfo.bscAddress}</code>\n\n` +
+                    `🌐 <b>شبکه ترون (TRC20):</b>\n👉 <code>${payInfo.trc20Address}</code>\n\n` +
+                    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    `📸 پس از انتقال، <b>هش تراکنش (TXID)</b> یا <b>عکس رسید</b> را همینجا ارسال فرمایید.`;
+
+                await ctx.reply(msg, {
+                    parse_mode: 'HTML',
+                    ...getMainKeyboard(),
+                    ...Markup.inlineKeyboard([[Markup.button.callback('❌ انصراف', 'cancel_invoice')]])
+                });
+            } catch (err) {
+                console.error('fam_pay_crypto error:', err);
+                ctx.reply('خطا در نمایش آدرس تتر.');
+            }
+        });
+
+        // اکشن‌های ادمین روی سفارشات فمیلی
+        bot.action(/^fam_adm_activate_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                if (ctx.from.id !== adminId) return ctx.answerCbQuery('⛔️ شما دسترسی مدیریت ندارید.', { show_alert: true });
+                const orderId = ctx.match[1];
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) return ctx.answerCbQuery('سفارش یافت نشد.', { show_alert: true });
+                if (order.status === 'COMPLETED' || order.status === 'CANCELLED') {
+                    return ctx.answerCbQuery('این سفارش بسته شده است.', { show_alert: true });
+                }
+
+                const guideText = await getEffectiveInstructions('', order.planId);
+                const db = getDb();
+                await db.run(
+                    `UPDATE family_orders SET status = 'WAITING_PRO_PROOF', activation_guide_sent = ?, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?`,
+                    [guideText, orderId]
+                );
+                saveDatabase();
+
+                const updated = await getFamilyOrderByOrderId(orderId);
+                const sent = await sendFamilyActivationMessage(updated, guideText);
+
+                await ctx.answerCbQuery(sent ? '✅ راهنما برای کاربر ارسال شد!' : 'وضعیت ثبت شد (کاربر هنوز ربات را باز نکرده).');
+                await appendAdminDecision(ctx, `\n\n✅ <b>فعال شد و راهنما ${sent ? 'برای کاربر ارسال گردید' : 'ذخیره شد (منتظر ورود کاربر به ربات)'}.</b>`);
+            } catch (err) {
+                console.error('fam_adm_activate error:', err);
+                ctx.answerCbQuery('خطا: ' + err.message, { show_alert: true });
+            }
+        });
+
+        bot.action(/^fam_adm_custom_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                if (ctx.from.id !== adminId) return ctx.answerCbQuery('⛔️ شما دسترسی مدیریت ندارید.', { show_alert: true });
+                await ctx.answerCbQuery();
+                const orderId = ctx.match[1];
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) return ctx.reply('⚠️ سفارش یافت نشد.');
+                if (order.status === 'COMPLETED' || order.status === 'CANCELLED') {
+                    return ctx.reply('⚠️ این سفارش بسته شده است.');
+                }
+
+                userStates.set(ctx.from.id, {
+                    action: 'ADMIN_WAITING_FAM_GUIDE',
+                    orderId
+                });
+
+                await ctx.reply(
+                    `✍️ <b>ارسال راهنمای دلخواه برای سفارش <code>${escapeHtml(orderId)}</code></b>\n` +
+                    `📧 ایمیل مشتری: <code>${escapeHtml(order.customerEmail)}</code>\n\n` +
+                    `لطفاً متن راهنما یا لینک دعوت اختصاصی را همینجا ارسال نمایید. به محض ارسال، برای کاربر فرستاده می‌شود و منتظر عکس پرو شدن او می‌مانیم.`,
+                    {
+                        parse_mode: 'HTML',
+                        ...Markup.inlineKeyboard([[Markup.button.callback('❌ انصراف', 'cancel_invoice')]])
+                    }
+                );
+            } catch (err) {
+                console.error('fam_adm_custom error:', err);
+            }
+        });
+
+        bot.action(/^fam_adm_approvepro_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                if (ctx.from.id !== adminId) return ctx.answerCbQuery('⛔️ شما دسترسی مدیریت ندارید.', { show_alert: true });
+                const orderId = ctx.match[1];
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) return ctx.answerCbQuery('سفارش یافت نشد.', { show_alert: true });
+                if (order.status === 'COMPLETED' || order.status === 'CANCELLED') {
+                    return ctx.answerCbQuery('این سفارش بسته شده است.', { show_alert: true });
+                }
+
+                const db = getDb();
+                await db.run(
+                    `UPDATE family_orders SET status = 'WAITING_PAYMENT', pro_approved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?`,
+                    [orderId]
+                );
+                saveDatabase();
+
+                const updated = await getFamilyOrderByOrderId(orderId);
+                const sent = await sendFamilyPaymentRequestMessage(updated);
+
+                await ctx.answerCbQuery(sent ? '✅ تایید شد و درخواست واریز ارسال گردید!' : 'تایید ثبت شد.');
+                await appendAdminDecision(ctx, `\n\n✅ <b>پرو شدن اکانت تایید شد و پیام «حالا مبلغ را واریز کن» برای کاربر ارسال گردید.</b>`);
+            } catch (err) {
+                console.error('fam_adm_approvepro error:', err);
+                ctx.answerCbQuery('خطا: ' + err.message, { show_alert: true });
+            }
+        });
+
+        bot.action(/^fam_adm_rejectpro_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                if (ctx.from.id !== adminId) return ctx.answerCbQuery('⛔️ شما دسترسی مدیریت ندارید.', { show_alert: true });
+                const orderId = ctx.match[1];
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) return ctx.answerCbQuery('سفارش یافت نشد.', { show_alert: true });
+                if (order.status === 'COMPLETED' || order.status === 'CANCELLED') {
+                    return ctx.answerCbQuery('این سفارش بسته شده است.', { show_alert: true });
+                }
+
+                const db = getDb();
+                await db.run(
+                    `UPDATE family_orders SET status = 'WAITING_PRO_PROOF', updated_at = CURRENT_TIMESTAMP WHERE order_id = ?`,
+                    [orderId]
+                );
+                saveDatabase();
+
+                const updated = await getFamilyOrderByOrderId(orderId);
+                await sendFamilyProRejectedMessage(updated);
+
+                await ctx.answerCbQuery('🔄 درخواست عکس جدید ارسال شد.');
+                await appendAdminDecision(ctx, `\n\n🔄 <b>عکس پرو رد شد و از کاربر عکس واضح‌تر خواسته شد.</b>`);
+            } catch (err) {
+                console.error('fam_adm_rejectpro error:', err);
+            }
+        });
+
+        bot.action(/^fam_adm_approvepay_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                if (ctx.from.id !== adminId) return ctx.answerCbQuery('⛔️ شما دسترسی مدیریت ندارید.', { show_alert: true });
+                const orderId = ctx.match[1];
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) return ctx.answerCbQuery('سفارش یافت نشد.', { show_alert: true });
+                if (order.status === 'COMPLETED') {
+                    return ctx.answerCbQuery('این سفارش قبلاً تکمیل شده است.', { show_alert: true });
+                }
+                if (order.status === 'CANCELLED') {
+                    return ctx.answerCbQuery('سفارش لغو شده است.', { show_alert: true });
+                }
+
+                const db = getDb();
+                await db.run(
+                    `UPDATE family_orders SET status = 'COMPLETED', paid_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?`,
+                    [orderId]
+                );
+                saveDatabase();
+
+                const updated = await getFamilyOrderByOrderId(orderId);
+                await sendFamilyCompletedMessage(updated);
+
+                await ctx.answerCbQuery('✅ واریز تایید و سفارش تکمیل شد!');
+                await appendAdminDecision(ctx, `\n\n✅ <b>واریز تایید شد و سفارش ${escapeHtml(orderId)} تکمیل گردید.</b>`);
+            } catch (err) {
+                console.error('fam_adm_approvepay error:', err);
+                ctx.answerCbQuery('خطا: ' + err.message, { show_alert: true });
+            }
+        });
+
+        bot.action(/^fam_adm_rejectpay_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                if (ctx.from.id !== adminId) return ctx.answerCbQuery('⛔️ شما دسترسی مدیریت ندارید.', { show_alert: true });
+                const orderId = ctx.match[1];
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) return ctx.answerCbQuery('سفارش یافت نشد.', { show_alert: true });
+                if (order.status === 'COMPLETED' || order.status === 'CANCELLED') {
+                    return ctx.answerCbQuery('این سفارش بسته شده است.', { show_alert: true });
+                }
+
+                const db = getDb();
+                await db.run(
+                    `UPDATE family_orders SET status = 'WAITING_PAYMENT', updated_at = CURRENT_TIMESTAMP WHERE order_id = ?`,
+                    [orderId]
+                );
+                saveDatabase();
+
+                const updated = await getFamilyOrderByOrderId(orderId);
+                await sendFamilyPaymentRejectedMessage(updated);
+
+                await ctx.answerCbQuery('🔄 رسید رد شد.');
+                await appendAdminDecision(ctx, `\n\n🔄 <b>رسید پرداخت رد شد و به کاربر اطلاع داده شد.</b>`);
+            } catch (err) {
+                console.error('fam_adm_rejectpay error:', err);
+            }
+        });
+
+        bot.action(/^fam_adm_cancel_(FAM_[A-Za-z0-9]+)$/, async (ctx) => {
+            try {
+                if (ctx.from.id !== adminId) return ctx.answerCbQuery('⛔️ شما دسترسی مدیریت ندارید.', { show_alert: true });
+                const orderId = ctx.match[1];
+                const order = await getFamilyOrderByOrderId(orderId);
+                if (!order) return ctx.answerCbQuery('سفارش یافت نشد.', { show_alert: true });
+                if (order.status === 'COMPLETED') {
+                    return ctx.answerCbQuery('سفارش تکمیل‌شده قابل لغو نیست.', { show_alert: true });
+                }
+                if (order.status === 'CANCELLED') {
+                    return ctx.answerCbQuery('قبلاً لغو شده است.', { show_alert: true });
+                }
+
+                const db = getDb();
+                await db.run(
+                    `UPDATE family_orders SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP WHERE order_id = ?`,
+                    [orderId]
+                );
+                const restored = await restoreOrderStock(orderId);
+                saveDatabase();
+
+                const updated = await getFamilyOrderByOrderId(orderId);
+                await sendFamilyCancelledMessage(updated);
+
+                await ctx.answerCbQuery(restored ? '❌ لغو شد و موجودی برگشت.' : '❌ لغو شد.');
+                await appendAdminDecision(ctx, `\n\n❌ <b>سفارش لغو شد${restored ? ' و ۱ عدد به موجودی پلن بازگردانده شد' : ''}.</b>`);
+            } catch (err) {
+                console.error('fam_adm_cancel error:', err);
+            }
+        });
+
         // ۳. خرید ویندسکرایب
-        bot.hears(/خرید.*ویندسکرایب/i, handleBuyWindscribe);
+        bot.hears(/خرید.*ویندسکرایب/i, menuGuard(handleBuyWindscribe));
         bot.command(['windscribe', 'buy_windscribe'], handleBuyWindscribe);
         bot.action('action_buy_menu', async (ctx) => {
             await ctx.answerCbQuery();
@@ -464,7 +1097,7 @@ function initTelegramBot() {
         });
 
         // ۴. خرید جمنای پرو ۱۸ ماهه
-        bot.hears(/(جمنای|gemini)/i, handleBuyGemini);
+        bot.hears(/(جمنای|gemini)/i, menuGuard(handleBuyGemini));
         bot.command(['gemini', 'buy_gemini'], handleBuyGemini);
         bot.action('action_buy_gemini', async (ctx) => {
             await ctx.answerCbQuery();
@@ -635,7 +1268,7 @@ function initTelegramBot() {
         });
 
         // ۷. موجودی و شارژ کیف‌پول
-        bot.hears(/موجودی/i, handleWallet);
+        bot.hears(/موجودی/i, menuGuard(handleWallet));
         bot.command('wallet', handleWallet);
 
         // ۸. اکشن انتخاب شارژ کارت به کارت
@@ -854,14 +1487,272 @@ function initTelegramBot() {
             }
         });
 
-        // ۱۱. دریافت فیش کارت به کارت یا کد رهگیری هش کریپتو (TXID)
+        // ۱۱. دریافت ایمیل/عکس پرو/رسید فمیلی، راهنمای دلخواه ادمین، فیش کارت به کارت و هش کریپتو (TXID)
         bot.on(['photo', 'text'], async (ctx, next) => {
-            const state = userStates.get(ctx.from.id);
+            const rawText = ctx.message?.text ? ctx.message.text.trim() : '';
+
+            let state = userStates.get(ctx.from.id);
+
+            // خروج سریع در صورت ارسال دستورات عمومی یا دکمه‌های منو
+            if (rawText) {
+                const isCancelWord = /^(انصراف|لغو|بازگشت|منوی اصلی)$/i.test(rawText) || rawText === '/cancel';
+                const isMenuBtn = rawText.startsWith('/') || /^(🏠|👨‍👩‍👧‍👦|🛡|💎|💰|📋|☎️)/.test(rawText);
+                const isMenuKeyword = !state || (state.action !== 'WAITING_FAMILY_EMAIL' && state.action !== 'ADMIN_WAITING_FAM_GUIDE')
+                    ? /^(انصراف|لغو|بازگشت|منوی اصلی|شروع|خرید|موجودی|سوابق|سفارش|پشتیبانی|جمنای|ویندسکرایب|فمیلی)/i.test(rawText)
+                    : false;
+
+                if (isCancelWord || isMenuBtn || isMenuKeyword) {
+                    if (state) {
+                        userStates.delete(ctx.from.id);
+                        if (isCancelWord) {
+                            await ctx.reply('❌ عملیات جاری لغو شد.', getMainKeyboard());
+                            return sendMainMenu(ctx);
+                        }
+                    }
+                    return next();
+                }
+            }
+
+            // پشتیبانی ضد-ری‌استارت (مثلاً پس از خوابیدن و بیدار شدن Render):
+            // اگر state در حافظه نبود، سفارش باز فمیلی کاربر را از دیتابیس بررسی می‌کنیم
+            if (!state && ctx.from?.id) {
+                try {
+                    const hasPhoto = !!(ctx.message?.photo && ctx.message.photo.length > 0);
+                    const isTxidLike = rawText && /^(0x)?[a-fA-F0-9]{32,80}$/.test(rawText);
+
+                    if (hasPhoto) {
+                        const waitingPayOrder = await getLatestOrderByTelegramStatus(ctx.from.id, ['WAITING_PAYMENT']);
+                        if (waitingPayOrder) {
+                            state = {
+                                action: 'WAITING_FAMILY_PAYMENT_PROOF',
+                                orderId: waitingPayOrder.orderId,
+                                method: waitingPayOrder.paymentMethod || 'card',
+                                priceToman: waitingPayOrder.priceToman,
+                                amountUsd: waitingPayOrder.paymentAmountUsd
+                            };
+                        } else {
+                            const waitingProOrder = await getLatestOrderByTelegramStatus(ctx.from.id, ['WAITING_PRO_PROOF']);
+                            if (waitingProOrder) {
+                                state = {
+                                    action: 'WAITING_FAMILY_PRO_PHOTO',
+                                    orderId: waitingProOrder.orderId
+                                };
+                            }
+                        }
+                    } else if (isTxidLike) {
+                        const waitingPayOrder = await getLatestOrderByTelegramStatus(ctx.from.id, ['WAITING_PAYMENT']);
+                        if (waitingPayOrder) {
+                            state = {
+                                action: 'WAITING_FAMILY_PAYMENT_PROOF',
+                                orderId: waitingPayOrder.orderId,
+                                method: 'crypto',
+                                priceToman: waitingPayOrder.priceToman,
+                                amountUsd: waitingPayOrder.paymentAmountUsd
+                            };
+                        }
+                    }
+                } catch (fbErr) {
+                    console.error('Family DB fallback state check error:', fbErr.message);
+                }
+            }
+
+            // ۱۱.۰.الف) ادمین در حال ارسال راهنمای دلخواه برای سفارش اکانت فمیلی
+            if (state?.action === 'ADMIN_WAITING_FAM_GUIDE' && ctx.from.id === adminId) {
+                try {
+                    const guideText = rawText || (ctx.message?.caption || '').trim();
+                    if (!guideText) {
+                        return ctx.reply('⚠️ لطفاً متن راهنما یا لینک دعوت را به صورت متنی ارسال کنید.');
+                    }
+                    const { orderId } = state;
+                    const db = getDb();
+                    await db.run(
+                        `UPDATE family_orders SET status = 'WAITING_PRO_PROOF', activation_guide_sent = ?, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?`,
+                        [guideText, orderId]
+                    );
+                    saveDatabase();
+                    userStates.delete(ctx.from.id);
+
+                    const updated = await getFamilyOrderByOrderId(orderId);
+                    const sent = updated ? await sendFamilyActivationMessage(updated, guideText) : false;
+
+                    return ctx.reply(
+                        sent
+                            ? `✅ راهنمای دلخواه برای سفارش <code>${escapeHtml(orderId)}</code> به کاربر ارسال شد و وضعیت روی «منتظر عکس پرو شدن» قرار گرفت.`
+                            : `✅ راهنما ذخیره شد اما کاربر هنوز ربات تلگرام را باز نکرده است (به محض ورود، این راهنما را می‌بیند).`,
+                        { parse_mode: 'HTML', ...getMainKeyboard() }
+                    );
+                } catch (err) {
+                    console.error('ADMIN_WAITING_FAM_GUIDE error:', err);
+                    return ctx.reply('خطا در ارسال راهنما: ' + err.message);
+                }
+            }
+
+            // ۱۱.۰.ب) کاربر ایمیل خود را برای سفارش اکانت فمیلی ارسال کرده
+            if (state?.action === 'WAITING_FAMILY_EMAIL') {
+                if (!rawText) {
+                    return ctx.reply('📧 لطفاً ایمیل خود را به صورت متن ارسال کنید. مثال: example@gmail.com');
+                }
+                if (!isValidEmail(rawText)) {
+                    return ctx.reply(
+                        '⚠️ فرمت ایمیل وارد شده صحیح نیست!\nلطفاً یک آدرس ایمیل معتبر مانند <code>example@gmail.com</code> ارسال فرمایید (یا /cancel بزنید).',
+                        {
+                            parse_mode: 'HTML',
+                            ...Markup.inlineKeyboard([[Markup.button.callback('❌ انصراف', 'cancel_invoice')]])
+                        }
+                    );
+                }
+
+                try {
+                    const user = await getOrCreateTelegramUser(ctx);
+                    const result = await createFamilyOrder({
+                        userId: user.id,
+                        planId: state.planId,
+                        email: rawText,
+                        source: 'telegram',
+                        telegramUserId: ctx.from.id,
+                        telegramChatId: ctx.chat.id,
+                        telegramUsername: ctx.from.username || ''
+                    });
+
+                    userStates.delete(ctx.from.id);
+
+                    if (!result.success) {
+                        return ctx.reply(`⚠️ ${result.message}`, {
+                            ...getMainKeyboard(),
+                            ...Markup.inlineKeyboard([[Markup.button.callback('👨‍👩‍👧‍👦 مشاهده اکانت‌های فمیلی', 'action_family_menu')]])
+                        });
+                    }
+
+                    const order = result.order;
+                    await notifyAdminNewFamilyOrder(order);
+
+                    const confirmMsg =
+                        `✅ <b>سفارش اکانت فمیلی شما ثبت شد!</b>\n` +
+                        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                        `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
+                        `📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
+                        `📧 <b>ایمیل ثبت‌شده:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
+                        `💰 <b>مبلغ (بعد از پرو شدن اکانت):</b> <b>${formatToman(order.priceToman)} تومان</b>\n\n` +
+                        `⏳ <b>فعلاً نیازی به واریز وجه نیست!</b>\n` +
+                        `به محض فعال‌سازی، راهنما همینجا برای شما ارسال می‌شود و بعد از اینکه اکانتتان پرو شد، یک عکس می‌فرستید و پس از تایید، مبلغ را واریز می‌کنید.`;
+
+                    return ctx.reply(confirmMsg, {
+                        parse_mode: 'HTML',
+                        ...getMainKeyboard(),
+                        ...Markup.inlineKeyboard([[Markup.button.callback('🏠 بازگشت به منوی اصلی', 'back_to_main')]])
+                    });
+                } catch (err) {
+                    console.error('WAITING_FAMILY_EMAIL error:', err);
+                    userStates.delete(ctx.from.id);
+                    return ctx.reply('خطا در ثبت سفارش اکانت فمیلی. لطفاً دوباره تلاش کنید.');
+                }
+            }
+
+            // ۱۱.۰.ج) کاربر عکس پرو شدن اکانت فمیلی را ارسال کرده
+            if (state?.action === 'WAITING_FAMILY_PRO_PHOTO') {
+                if (!ctx.message?.photo || ctx.message.photo.length === 0) {
+                    return ctx.reply(
+                        '📸 لطفاً یک <b>عکس (اسکرین‌شات)</b> واضح از صفحه پرو شدن اکانت ارسال کنید تا بتوانیم تایید نماییم.',
+                        {
+                            parse_mode: 'HTML',
+                            ...Markup.inlineKeyboard([[Markup.button.callback('❌ انصراف', 'cancel_invoice')]])
+                        }
+                    );
+                }
+                try {
+                    const { orderId } = state;
+                    const photoFileId = ctx.message.photo[ctx.message.photo.length - 1].file_id;
+                    const captionNote = (ctx.message.caption || '').trim();
+                    const db = getDb();
+
+                    await db.run(
+                        `UPDATE family_orders
+                         SET status = 'PRO_PROOF_PENDING_REVIEW', pro_proof_file_id = ?, pro_proof_note = ?, pro_proof_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+                         WHERE order_id = ?`,
+                        [photoFileId, captionNote, orderId]
+                    );
+                    saveDatabase();
+                    userStates.delete(ctx.from.id);
+
+                    const updated = await getFamilyOrderByOrderId(orderId);
+                    if (updated) {
+                        await notifyAdminProProof(updated, photoFileId, captionNote);
+                    }
+
+                    return ctx.reply(
+                        `✅ <b>عکس پرو شدن اکانت شما دریافت شد!</b>\n` +
+                        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                        `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(orderId)}</code>\n\n` +
+                        `⏳ تصویر شما برای مدیریت ارسال شد. پس از بررسی و تایید اینکه اکانتتان پرو شده، پیام و مشخصات پرداخت (<b>${updated ? formatToman(updated.priceToman) : ''} تومان</b>) همینجا برایتان ارسال می‌شود.`,
+                        {
+                            parse_mode: 'HTML',
+                            ...getMainKeyboard(),
+                            ...Markup.inlineKeyboard([[Markup.button.callback('🏠 بازگشت به منوی اصلی', 'back_to_main')]])
+                        }
+                    );
+                } catch (err) {
+                    console.error('WAITING_FAMILY_PRO_PHOTO error:', err);
+                    return ctx.reply('خطا در ثبت عکس پرو شدن اکانت.');
+                }
+            }
+
+            // ۱۱.۰.د) کاربر رسید یا کد پیگیری پرداخت سفارش فمیلی را ارسال کرده
+            if (state?.action === 'WAITING_FAMILY_PAYMENT_PROOF') {
+                try {
+                    const { orderId } = state;
+                    let photoFileId = null;
+                    let trackingCode = '';
+
+                    if (ctx.message?.photo && ctx.message.photo.length > 0) {
+                        photoFileId = ctx.message.photo[ctx.message.photo.length - 1].file_id;
+                        trackingCode = (ctx.message.caption || 'دارای تصویر رسید پرداخت').trim();
+                    } else if (rawText) {
+                        trackingCode = rawText;
+                    }
+
+                    const method = state.method || ((rawText && /^(0x)?[a-fA-F0-9]{32,80}$/.test(rawText)) ? 'crypto' : 'card');
+                    const db = getDb();
+
+                    await db.run(
+                        `UPDATE family_orders
+                         SET status = 'PAYMENT_PENDING_REVIEW', payment_method = ?, payment_proof_file_id = ?, payment_tracking_code = ?, payment_submitted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+                         WHERE order_id = ?`,
+                        [method, photoFileId, trackingCode, orderId]
+                    );
+                    saveDatabase();
+                    userStates.delete(ctx.from.id);
+
+                    const updated = await getFamilyOrderByOrderId(orderId);
+                    if (updated) {
+                        await notifyAdminFamilyPaymentProof(updated, {
+                            photoFileId,
+                            trackingCode,
+                            method,
+                            amountUsd: state.amountUsd || updated.paymentAmountUsd
+                        });
+                    }
+
+                    return ctx.reply(
+                        `✅ <b>رسید پرداخت سفارش اکانت فمیلی دریافت شد!</b>\n` +
+                        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                        `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(orderId)}</code>\n` +
+                        `💰 <b>مبلغ:</b> <b>${updated ? formatToman(updated.priceToman) : ''} تومان</b>\n\n` +
+                        `⏳ رسید شما در صف بررسی مدیریت قرار گرفت. پس از تایید واریز، تکمیل سفارش همینجا اطلاع‌رسانی خواهد شد.`,
+                        {
+                            parse_mode: 'HTML',
+                            ...getMainKeyboard(),
+                            ...Markup.inlineKeyboard([[Markup.button.callback('🏠 بازگشت به منوی اصلی', 'back_to_main')]])
+                        }
+                    );
+                } catch (err) {
+                    console.error('WAITING_FAMILY_PAYMENT_PROOF error:', err);
+                    return ctx.reply('خطا در ثبت رسید پرداخت.');
+                }
+            }
 
             // اگر کاربر در هیچ وضعیتی نیست ولی یک هش تراکنش کریپتو (کد طولانی هگز مثل 0x...) فرستاده:
             if (!state || (state.action !== 'WAITING_CARD_RECEIPT' && state.action !== 'WAITING_CRYPTO_TXID')) {
-                if (ctx.message.text) {
-                    const rawText = ctx.message.text.trim();
+                if (rawText) {
                     const isTxidLike = /^(0x)?[a-fA-F0-9]{32,80}$/.test(rawText);
                     if (isTxidLike) {
                         try {
@@ -927,19 +1818,6 @@ function initTelegramBot() {
                     }
                 }
                 return next();
-            }
-
-            // خروج در صورت ارسال دستورات عمومی یا لغو
-            if (ctx.message.text) {
-                const text = ctx.message.text.trim();
-                if (text.startsWith('/') || /^(🏠|انصراف|لغو|بازگشت|منوی اصلی|شروع|خرید|موجودی|سوابق|پشتیبانی|جمنای)/i.test(text)) {
-                    userStates.delete(ctx.from.id);
-                    if (/^(انصراف|لغو|بازگشت)/i.test(text) || text === '/cancel') {
-                        await ctx.reply('❌ عملیات ارسال فیش/رسید لغو شد.', getMainKeyboard());
-                        return sendMainMenu(ctx);
-                    }
-                    return next();
-                }
             }
 
             // ۱۱.الف) پردازش کد رهگیری هش تتر (WAITING_CRYPTO_TXID)

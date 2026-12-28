@@ -186,6 +186,78 @@ async function initPostgresSchema() {
         );
     `);
 
+    await sqlClient.query(`
+        CREATE TABLE IF NOT EXISTS family_plans (
+            id SERIAL PRIMARY KEY,
+            slug TEXT UNIQUE NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            price_toman NUMERIC(15, 0) NOT NULL,
+            stock_count INTEGER NOT NULL DEFAULT 0,
+            instructions TEXT DEFAULT '',
+            is_active BOOLEAN DEFAULT TRUE,
+            sort_order INTEGER DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+
+    await sqlClient.query(`
+        CREATE TABLE IF NOT EXISTS family_orders (
+            id SERIAL PRIMARY KEY,
+            order_id TEXT UNIQUE NOT NULL,
+            user_id INTEGER REFERENCES users(id),
+            plan_id INTEGER REFERENCES family_plans(id) ON DELETE SET NULL,
+            plan_name TEXT NOT NULL,
+            price_toman NUMERIC(15, 0) NOT NULL,
+            customer_email TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'WAITING_ACTIVATION',
+            stock_reserved BOOLEAN DEFAULT TRUE,
+            activation_guide_sent TEXT,
+            pro_proof_file_id TEXT,
+            pro_proof_note TEXT,
+            pro_proof_at TIMESTAMP,
+            pro_approved_at TIMESTAMP,
+            payment_method TEXT,
+            payment_proof_file_id TEXT,
+            payment_tracking_code TEXT,
+            payment_amount_usd NUMERIC(15, 2),
+            payment_submitted_at TIMESTAMP,
+            paid_at TIMESTAMP,
+            admin_note TEXT,
+            telegram_user_id BIGINT,
+            telegram_chat_id BIGINT,
+            telegram_username TEXT,
+            source TEXT DEFAULT 'telegram',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+
+    // Seed default Family plans (2M, 4M, 6M Toman) with numeric stock counts
+    const defaultFamilyPlans = [
+        ['family_2m', 'اکانت فمیلی (۲ میلیونی)', 'فعال‌سازی روی ایمیل شخصی شما با راهنمای کامل در تلگرام — پرداخت فقط پس از پرو شدن اکانت', 2000000, 3, 1],
+        ['family_4m', 'اکانت فمیلی (۴ میلیونی)', 'فعال‌سازی روی ایمیل شخصی شما با راهنمای کامل در تلگرام — پرداخت فقط پس از پرو شدن اکانت', 4000000, 4, 2],
+        ['family_6m', 'اکانت فمیلی (۶ میلیونی)', 'فعال‌سازی روی ایمیل شخصی شما با راهنمای کامل در تلگرام — پرداخت فقط پس از پرو شدن اکانت', 6000000, 3, 3]
+    ];
+    for (const [slug, name, desc, price, stock, sortOrder] of defaultFamilyPlans) {
+        await sqlClient.query(`
+            INSERT INTO family_plans (slug, name, description, price_toman, stock_count, instructions, is_active, sort_order)
+            VALUES ($1, $2, $3, $4, $5, '', TRUE, $6)
+            ON CONFLICT (slug) DO NOTHING;
+        `, [slug, name, desc, price, stock, sortOrder]);
+    }
+
+    await sqlClient.query(`
+        INSERT INTO settings (key, value)
+        VALUES ('family_default_instructions', 'دعوت‌نامه فعال‌سازی فمیلی برای ایمیل شما ارسال شد.
+
+۱. وارد جیمیل خود شوید و ایمیل دعوت فمیلی را باز کنید.
+۲. روی دکمه پذیرش دعوت (Accept Invitation) بزنید و مراحل را تکمیل کنید.
+۳. پس از اینکه اکانت شما پرو شد، یک اسکرین‌شات واضح از صفحه پرو شدن اکانت همینجا در ربات ارسال کنید تا تایید کنیم و سپس مبلغ را واریز نمایید.')
+        ON CONFLICT (key) DO NOTHING;
+    `);
+
     // Seed default settings
     await sqlClient.query(`
         INSERT INTO settings (key, value)
@@ -283,6 +355,76 @@ async function initSqlite() {
     } else {
         sqliteDb = new SQL.Database();
     }
+
+    // Ensure core Family tables & defaults exist in local SQLite fallback
+    sqliteDb.run(`
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        );
+    `);
+    sqliteDb.run(`
+        CREATE TABLE IF NOT EXISTS family_plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            slug TEXT UNIQUE NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT DEFAULT '',
+            price_toman REAL NOT NULL,
+            stock_count INTEGER NOT NULL DEFAULT 0,
+            instructions TEXT DEFAULT '',
+            is_active INTEGER DEFAULT 1,
+            sort_order INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+    sqliteDb.run(`
+        CREATE TABLE IF NOT EXISTS family_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT UNIQUE NOT NULL,
+            user_id INTEGER,
+            plan_id INTEGER,
+            plan_name TEXT NOT NULL,
+            price_toman REAL NOT NULL,
+            customer_email TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'WAITING_ACTIVATION',
+            stock_reserved INTEGER DEFAULT 1,
+            activation_guide_sent TEXT,
+            pro_proof_file_id TEXT,
+            pro_proof_note TEXT,
+            pro_proof_at TEXT,
+            pro_approved_at TEXT,
+            payment_method TEXT,
+            payment_proof_file_id TEXT,
+            payment_tracking_code TEXT,
+            payment_amount_usd REAL,
+            payment_submitted_at TEXT,
+            paid_at TEXT,
+            admin_note TEXT,
+            telegram_user_id INTEGER,
+            telegram_chat_id INTEGER,
+            telegram_username TEXT,
+            source TEXT DEFAULT 'telegram',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+    const defaultFamilyPlans = [
+        ['family_2m', 'اکانت فمیلی (۲ میلیونی)', 'فعال‌سازی روی ایمیل شخصی شما با راهنمای کامل در تلگرام — پرداخت فقط پس از پرو شدن اکانت', 2000000, 3, 1],
+        ['family_4m', 'اکانت فمیلی (۴ میلیونی)', 'فعال‌سازی روی ایمیل شخصی شما با راهنمای کامل در تلگرام — پرداخت فقط پس از پرو شدن اکانت', 4000000, 4, 2],
+        ['family_6m', 'اکانت فمیلی (۶ میلیونی)', 'فعال‌سازی روی ایمیل شخصی شما با راهنمای کامل در تلگرام — پرداخت فقط پس از پرو شدن اکانت', 6000000, 3, 3]
+    ];
+    for (const [slug, name, desc, price, stock, sortOrder] of defaultFamilyPlans) {
+        sqliteDb.run(
+            `INSERT OR IGNORE INTO family_plans (slug, name, description, price_toman, stock_count, instructions, is_active, sort_order)
+             VALUES (?, ?, ?, ?, ?, '', 1, ?)`,
+            [slug, name, desc, price, stock, sortOrder]
+        );
+    }
+    sqliteDb.run(
+        `INSERT OR IGNORE INTO settings (key, value) VALUES ('family_default_instructions', ?)`,
+        ['دعوت‌نامه فعال‌سازی فمیلی برای ایمیل شما ارسال شد.\n\n۱. وارد جیمیل خود شوید و ایمیل دعوت فمیلی را باز کنید.\n۲. روی دکمه پذیرش دعوت (Accept Invitation) بزنید و مراحل را تکمیل کنید.\n۳. پس از اینکه اکانت شما پرو شد، یک اسکرین‌شات واضح از صفحه پرو شدن اکانت همینجا در ربات ارسال کنید تا تایید کنیم و سپس مبلغ را واریز نمایید.']
+    );
 }
 
 /**

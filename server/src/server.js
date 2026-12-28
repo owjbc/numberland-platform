@@ -10,6 +10,7 @@ const numbersRoutes = require('./routes/numbers');
 const walletRoutes = require('./routes/wallet');
 const windscribeRoutes = require('./routes/windscribe');
 const geminiRoutes = require('./routes/gemini');
+const familyRoutes = require('./routes/family');
 
 const app = express();
 app.use(express.json({ limit: '10mb' }));
@@ -39,6 +40,9 @@ app.use('/api/windscribe', windscribeRoutes);
 
 // Gemini Pro 18M routes
 app.use('/api/gemini', geminiRoutes);
+
+// Family Accounts routes (2M / 4M / 6M Toman numeric stock + Telegram flow)
+app.use('/api/family', familyRoutes);
 
 // Protected routes (require authentication)
 app.use('/api/numbers', authController.authenticate, numbersRoutes);

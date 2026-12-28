@@ -11,6 +11,7 @@ import ProvidersPanel from './components/ProvidersPanel';
 import ProviderBadge from './components/ProviderBadge';
 import WindscribeShop from './components/WindscribeShop';
 import GeminiShop from './components/GeminiShop';
+import FamilyShop from './components/FamilyShop';
 import AdminCardManagement from './components/AdminCardManagement';
 import './App.css';
 
@@ -336,6 +337,9 @@ function MainApp({ user, onLogout }) {
   const [providers, setProviders] = useState([]);
   const [selectedProvider, setSelectedProvider] = useState(null);
 
+  // Family Stock Counter
+  const [familyTotalStock, setFamilyTotalStock] = useState(null);
+
   // Active Orders
   const [activeNumbers, setActiveNumbers] = useState([]);
 
@@ -442,11 +446,21 @@ function MainApp({ user, onLogout }) {
     } catch (e) { console.error('fetchActiveOrders error', e); }
   };
 
+  const fetchFamilyStock = async () => {
+    try {
+      const data = await apiCall('/api/family/plans');
+      if (data.success && typeof data.totalStock === 'number') {
+        setFamilyTotalStock(data.totalStock);
+      }
+    } catch (e) { console.error('fetchFamilyStock error', e); }
+  };
+
   useEffect(() => {
     fetchUserProfile();
     fetchWallexRate();
     fetchActiveOrders();
     fetchProviders();
+    fetchFamilyStock();
   }, []);
 
   useEffect(() => {
@@ -534,13 +548,20 @@ function MainApp({ user, onLogout }) {
 
       <Header 
         balance={balance} 
+        tomanRate={tomanRate}
         onOpenWallet={() => setWalletModalOpen(true)} 
         user={user}
         onLogout={onLogout}
       />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full grid grid-cols-1 lg:grid-cols-12 gap-6 relative z-10">
-        <Sidebar activeTab={activeTab} onSwitchTab={setActiveTab} activeNumbersCount={activeNumbers.length} user={user} />
+        <Sidebar
+          activeTab={activeTab}
+          onSwitchTab={setActiveTab}
+          activeNumbersCount={activeNumbers.length}
+          familyTotalStock={familyTotalStock}
+          user={user}
+        />
 
         <main className="lg:col-span-9 space-y-6">
           {activeTab === 'buy' && (
@@ -573,6 +594,24 @@ function MainApp({ user, onLogout }) {
                 <ProvidersPanel providers={providers} selectedProvider={selectedProvider} onSelectProvider={setSelectedProvider} />
               </div>
             </div>
+          )}
+
+          {activeTab === 'family' && (
+            <FamilyShop
+              user={user}
+              onShowToast={showToast}
+              onStockChange={setFamilyTotalStock}
+              initialSubTab="shop"
+            />
+          )}
+
+          {activeTab === 'family_admin' && (
+            <FamilyShop
+              user={user}
+              onShowToast={showToast}
+              onStockChange={setFamilyTotalStock}
+              initialSubTab="admin"
+            />
           )}
 
           {activeTab === 'windscribe' && (

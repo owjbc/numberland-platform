@@ -1,10 +1,28 @@
 import React from 'react';
 
-export default function Sidebar({ activeTab, onSwitchTab, activeNumbersCount = 0, user = null }) {
+export default function Sidebar({ activeTab, onSwitchTab, activeNumbersCount = 0, familyTotalStock = null, user = null }) {
   return (
     <aside className="lg:col-span-3 space-y-4">
       {/* Navigation Card */}
       <nav className="glass-panel rounded-2xl p-2.5 border border-white/10 shadow-xl space-y-1">
+        {/* Family Accounts (2M / 4M / 6M Numeric Stock + Telegram Flow) */}
+        <button
+          onClick={() => onSwitchTab('family')}
+          className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl font-medium text-xs sm:text-sm transition-all duration-200 cursor-pointer ${
+            activeTab === 'family'
+              ? 'bg-gradient-to-r from-amber-500/20 via-orange-500/15 to-transparent text-amber-300 font-bold border-r-3 border-amber-400 shadow-md shadow-amber-950/30'
+              : 'text-slate-300 hover:text-white hover:bg-white/5'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <i className={`fa-solid fa-users text-base ${activeTab === 'family' ? 'text-amber-400' : 'text-amber-400/80'}`}></i>
+            <span>اکانت‌های فمیلی</span>
+          </div>
+          <span className="text-[10px] bg-gradient-to-r from-emerald-500/20 to-teal-500/20 border border-emerald-400/40 text-emerald-300 font-black px-2 py-0.5 rounded-full font-mono">
+            {familyTotalStock !== null ? `${familyTotalStock} موجود` : '۲/۴/۶ م'}
+          </span>
+        </button>
+
         {/* Virtual Numbers */}
         <button
           onClick={() => onSwitchTab('buy')}
@@ -105,6 +123,23 @@ export default function Sidebar({ activeTab, onSwitchTab, activeNumbersCount = 0
               <span>پنل مدیریت ارشد</span>
             </div>
             <button
+              onClick={() => onSwitchTab('family_admin')}
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-xl font-medium text-xs transition cursor-pointer ${
+                activeTab === 'family_admin'
+                  ? 'bg-amber-500/25 text-amber-200 font-bold border-r-2 border-amber-400'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <i className="fa-solid fa-users text-amber-400 text-xs"></i>
+                <span>مدیریت فمیلی</span>
+              </div>
+              <span className="bg-amber-400/20 text-amber-300 text-[9px] px-1.5 py-0.5 rounded font-bold">
+                {familyTotalStock !== null ? `${familyTotalStock} عدد` : 'ادمین'}
+              </span>
+            </button>
+
+            <button
               onClick={() => onSwitchTab('windscribe_admin')}
               className={`w-full flex items-center justify-between px-3 py-2 rounded-xl font-medium text-xs transition cursor-pointer ${
                 activeTab === 'windscribe_admin'
@@ -171,7 +206,7 @@ export default function Sidebar({ activeTab, onSwitchTab, activeNumbersCount = 0
           </div>
         </div>
         <p className="text-[11px] text-slate-300 leading-relaxed">
-          خرید مستقیم و آنی اکانت‌های ویندسکرایب Pro، جمنای ۱۸ ماهه، شماره مجازی و شارژ کیف‌پول بدون فیلتر در تلگرام.
+          سفارش اکانت‌های فمیلی (پرداخت پس از پرو شدن)، ویندسکرایب Pro، جمنای ۱۸ ماهه و شماره مجازی در تلگرام.
         </p>
         <a
           href="https://t.me/onstagh_bot"
