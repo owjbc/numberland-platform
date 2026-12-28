@@ -119,21 +119,34 @@ async function appendAdminDecision(ctx, noteHtml) {
 }
 
 /**
+ * تبدیل ارقام انگلیسی به فارسی برای نمایش تمیز و بدون به‌هم‌ریختگی BiDi در دکمه‌های تلگرام
+ */
+function toPersianDigits(input) {
+    const map = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+    return String(input ?? '').replace(/\d/g, d => map[d]);
+}
+
+function formatTomanFa(amount) {
+    const n = Math.round(Number(amount) || 0);
+    return toPersianDigits(n.toLocaleString('en-US').replace(/,/g, '٬'));
+}
+
+/**
  * برچسب و آیکون جذاب برای پلن‌های ۳ / ۶ / ۱۲ ماهه (و پلن‌های سفارشی)
  */
 function getPlanBadgeMeta(plan) {
     const name = String(plan?.name || '');
     if (/(۱۲|12)\s*ماه|سالانه|۱\s*سال|1\s*year/i.test(name)) {
         const monthly = Math.round(plan.priceToman / 12000);
-        return { icon: '👑', tag: 'به‌صرفه‌ترین', monthlyNote: `ماهی ~${monthly.toLocaleString('en-US')} هزار ت`, shortLabel: '۱۲ ماهه' };
+        return { icon: '👑', tag: 'به‌صرفه‌ترین', monthlyNote: `ماهی حدود ${toPersianDigits(monthly)} هزار ت`, shortLabel: '۱۲ ماهه' };
     }
     if (/(۶|6)\s*ماه/i.test(name)) {
         const monthly = Math.round(plan.priceToman / 6000);
-        return { icon: '⭐', tag: 'محبوب‌ترین', monthlyNote: `ماهی ~${monthly.toLocaleString('en-US')} هزار ت`, shortLabel: '۶ ماهه' };
+        return { icon: '⭐', tag: 'محبوب‌ترین', monthlyNote: `ماهی حدود ${toPersianDigits(monthly)} هزار ت`, shortLabel: '۶ ماهه' };
     }
     if (/(۳|3)\s*ماه/i.test(name)) {
         const monthly = Math.round(plan.priceToman / 3000);
-        return { icon: '⚡', tag: 'شروع سریع', monthlyNote: `ماهی ~${monthly.toLocaleString('en-US')} هزار ت`, shortLabel: '۳ ماهه' };
+        return { icon: '⚡', tag: 'شروع سریع', monthlyNote: `ماهی حدود ${toPersianDigits(monthly)} هزار ت`, shortLabel: '۳ ماهه' };
     }
     return { icon: '💎', tag: '', monthlyNote: '', shortLabel: name };
 }
@@ -146,28 +159,29 @@ async function handleFamilyMenu(ctx) {
         userStates.delete(ctx.from.id);
         const { plans, totalStock } = await getFamilyPlans({ includeInactive: false });
 
+        const RLM = '\u200F';
         const planLines = plans.map(plan => {
             const meta = getPlanBadgeMeta(plan);
-            const stockText = plan.stockCount > 0 ? `<b>${plan.stockCount} عدد</b> موجود` : 'ناموجود';
+            const stockText = plan.stockCount > 0 ? `<b>${toPersianDigits(plan.stockCount)} عدد</b> موجود` : 'ناموجود';
             const tagText = meta.tag ? ` <i>(${meta.tag})</i>` : '';
             const monthlyText = meta.monthlyNote ? ` · ${meta.monthlyNote}` : '';
-            return `${meta.icon} <b>${escapeHtml(plan.name)}</b>${tagText}\n` +
-                `    └ <b>${formatToman(plan.priceToman)} تومان</b>${monthlyText}  |  ${stockText}`;
+            return `${RLM}${meta.icon} <b>${escapeHtml(plan.name)}</b>${tagText}\n` +
+                `${RLM}    └ <b>${formatTomanFa(plan.priceToman)} تومان</b>${monthlyText}  |  ${stockText}`;
         }).join('\n\n');
 
         let msg =
-            `💎 <b>جمنای فمیلی | Google Gemini Pro</b>\n` +
+            `${RLM}💎 <b>جمنای فمیلی | Google Gemini Pro</b>\n` +
             `──────────────\n` +
-            `🟢 <b>موجودی آماده فعلی:</b> <b>${totalStock} اکانت</b>\n\n` +
+            `${RLM}🟢 <b>موجودی آماده فعلی:</b> <b>${toPersianDigits(totalStock)} اکانت</b>\n\n` +
             (plans.length > 0 ? `<blockquote>${planLines}</blockquote>\n\n` : '') +
-            `🛡 <b>خرید بدون ریسک (اول فعال‌سازی، بعد پرداخت):</b>\n` +
+            `${RLM}🛡 <b>خرید بدون ریسک (اول فعال‌سازی، بعد پرداخت):</b>\n` +
             `<blockquote>` +
-            `▸ <b>۱.</b> پلن را انتخاب کنید و <b>ایمیل</b> خود را بفرستید.\n` +
-            `▸ <b>۲.</b> اکانت فعال می‌شود و <b>راهنمای کامل</b> ارسال می‌گردد.\n` +
-            `▸ <b>۳.</b> بعد از پرو شدن، از <b>نشان دایره‌ای اکانت</b> در جمنای عکس می‌فرستید.\n` +
-            `▸ <b>۴.</b> پس از تایید، مبلغ را <b>کارت به کارت یا با تتر</b> واریز می‌کنید ✅` +
+            `${RLM}▸ <b>۱.</b> پلن را انتخاب کنید و <b>ایمیل</b> خود را بفرستید.\n` +
+            `${RLM}▸ <b>۲.</b> اکانت فعال می‌شود و <b>راهنمای کامل</b> ارسال می‌گردد.\n` +
+            `${RLM}▸ <b>۳.</b> بعد از پرو شدن، از <b>نشان دایره‌ای اکانت</b> در جمنای عکس می‌فرستید.\n` +
+            `${RLM}▸ <b>۴.</b> پس از تایید، مبلغ را <b>کارت به کارت یا با تتر</b> واریز می‌کنید ✅` +
             `</blockquote>\n\n` +
-            `👇 <i>پلن مورد نظرتان را انتخاب کنید:</i>`;
+            `${RLM}👇 <i>پلن مورد نظرتان را انتخاب کنید:</i>`;
 
         if (plans.length === 0) {
             msg += `\n\n⚠️ در حال حاضر هیچ پلن فعالی تعریف نشده است.`;
@@ -181,11 +195,11 @@ async function handleFamilyMenu(ctx) {
         const buttons = plans.map(plan => {
             const meta = getPlanBadgeMeta(plan);
             const label = plan.stockCount > 0
-                ? `${meta.icon} ${meta.shortLabel}  •  ${formatToman(plan.priceToman)} تومان  |  ${plan.stockCount} موجود`
-                : `${meta.icon} ${meta.shortLabel}  •  ناموجود`;
+                ? `${RLM}پلن ${meta.shortLabel} • ${formatTomanFa(plan.priceToman)} تومان (${toPersianDigits(plan.stockCount)} موجود) ${meta.icon}`
+                : `${RLM}پلن ${meta.shortLabel} • ناموجود`;
             return [Markup.button.callback(label, `fam_plan_${plan.id}`)];
         });
-        buttons.push([Markup.button.callback('🔙 بازگشت به منوی اصلی', 'back_to_main')]);
+        buttons.push([Markup.button.callback(`${RLM}بازگشت به منوی اصلی 🔙`, 'back_to_main')]);
 
         await ctx.reply(msg, {
             parse_mode: 'HTML',
@@ -319,25 +333,26 @@ async function sendMainMenu(ctx, isEdit = false) {
         const isAdm = ctx.from.id === getAdminTgId();
         const { plans, totalStock } = await getFamilyPlans({ includeInactive: false });
 
+        const RLM = '\u200F';
         const planSummary = plans.map(p => {
             const meta = getPlanBadgeMeta(p);
-            return `${meta.icon} <b>${escapeHtml(meta.shortLabel)}:</b> ${formatToman(p.priceToman)} ت  <i>(${p.stockCount} موجود)</i>`;
+            return `${RLM}${meta.icon} <b>${escapeHtml(meta.shortLabel)}:</b> ${formatTomanFa(p.priceToman)} ت  <i>(${toPersianDigits(p.stockCount)} موجود)</i>`;
         }).join('\n');
 
         const name = ctx.from.first_name || 'کاربر گرامی';
         const welcomeHtml =
-            `✨ <b>به ربات رسمی سیم‌جت خوش آمدید</b>\n` +
+            `${RLM}✨ <b>به ربات رسمی سیم‌جت خوش آمدید</b>\n` +
             `──────────────\n` +
-            `سلام <b>${escapeHtml(name)}</b> عزیز! 👋\n\n` +
-            `💎 <b>اشتراک‌های جمنای فمیلی (موجودی: ${totalStock} عدد)</b>\n` +
+            `${RLM}سلام <b>${escapeHtml(name)}</b> عزیز! 👋\n\n` +
+            `${RLM}💎 <b>اشتراک‌های جمنای فمیلی (موجودی: ${toPersianDigits(totalStock)} عدد)</b>\n` +
             (plans.length > 0 ? `<blockquote>${planSummary}</blockquote>\n` : '') +
-            `🛡 <b>اول فعال‌سازی و تایید پرو شدن، بعد پرداخت!</b>\n` +
-            `<i>پرداخت کارت به کارت (شتاب) یا تتر (USDT)</i>\n\n` +
-            `👇 <i>از دکمه زیر سفارش خود را ثبت کنید:</i>`;
+            `${RLM}🛡 <b>اول فعال‌سازی و تایید پرو شدن، بعد پرداخت!</b>\n` +
+            `${RLM}<i>پرداخت کارت به کارت (شتاب) یا تتر (USDT)</i>\n\n` +
+            `${RLM}👇 <i>از دکمه زیر سفارش خود را ثبت کنید:</i>`;
 
         const inlineRows = [
-            [Markup.button.callback(`💎 سفارش جمنای فمیلی (${totalStock} عدد موجود)`, 'action_family_menu')],
-            [Markup.button.callback('📋 سوابق سفارش‌های من', 'action_orders_menu')]
+            [Markup.button.callback(`${RLM}سفارش جمنای فمیلی (${toPersianDigits(totalStock)} موجود) 💎`, 'action_family_menu')],
+            [Markup.button.callback(`${RLM}سوابق سفارش‌های من 📋`, 'action_orders_menu')]
         ];
         if (isAdm) {
             inlineRows.push([Markup.button.callback('👑 ورود به پنل مدیریت', 'adm_home')]);

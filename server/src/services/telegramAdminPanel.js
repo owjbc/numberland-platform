@@ -91,9 +91,10 @@ async function sendAdminPlansList(ctx, isEdit = true) {
         `موجودی کل پلن‌های فعال: <b>${totalStock} عدد</b>\n\n` +
         `👇 <i>برای افزودن/کاستن اکانت، تغییر قیمت یا ویرایش هر پلن روی آن بزنید:</i>`;
 
+    const RLM = '\u200F';
     const buttons = plans.map(p => [
         Markup.button.callback(
-            `${p.isActive ? '🟢' : '🔴'} ${p.name} | ${p.stockCount} عدد | ${formatToman(p.priceToman)} ت`,
+            `${RLM}${p.name} • ${p.stockCount} عدد • ${formatToman(p.priceToman)} ت ${p.isActive ? '🟢' : '🔴'}`,
             `adm_plan_${p.id}`
         )
     ]);
