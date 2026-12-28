@@ -64,17 +64,17 @@ async function sendFamilyActivationMessage(order, guideText) {
     if (!bot || !order.telegramChatId) return false;
 
     const msg =
-        `🎉 <b>اکانت فمیلی شما فعال‌سازی / دعوت شد!</b>\n` +
+        `🎉 <b>اکانت جمنای فمیلی شما فعال‌سازی / دعوت شد!</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
         `📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n\n` +
-        `📌 <b>راهنمای فعال‌سازی:</b>\n` +
+        `📌 <b>راهنمای فعال‌سازی و بررسی پرو شدن:</b>\n` +
         `${escapeHtml(guideText)}\n\n` +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
         `📸 <b>مرحله بعد (مهم):</b>\n` +
-        `بعد از انجام مراحل بالا و <b>پرو شدن اکانت</b>، یک <b>عکس (اسکرین‌شات)</b> واضح از صفحه پرو شدن اکانت همینجا بفرستید.\n` +
-        `پس از تایید ما که اکانت شما پرو شده، مبلغ (<b>${formatToman(order.priceToman)} تومان</b>) را واریز می‌کنید.`;
+        `وارد <b>gemini.google.com</b> شوید، روی <b>نشان دایره‌ای اکانتتان</b> (گوشه بالا) بزنید و اسکرین‌شات واضحی که ایمیل و وضعیت <b>PRO</b> در آن دیده شود همینجا بفرستید.\n` +
+        `پس از تایید ما که اکانت شما پرو شده، مبلغ (<b>${formatToman(order.priceToman)} تومان</b>) را کارت به کارت یا با تتر واریز می‌کنید.`;
 
     try {
         await bot.telegram.sendMessage(order.telegramChatId, msg, {
@@ -108,7 +108,10 @@ async function sendFamilyProRejectedMessage(order, reason = '') {
         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
         `${reasonBlock}\n` +
-        `📸 لطفاً یک <b>اسکرین‌شات واضح‌تر</b> از صفحه فعال/پرو شدن اکانت خود همینجا ارسال فرمایید.`;
+        `📸 <b>نحوه گرفتن اسکرین‌شات صحیح:</b>\n` +
+        `۱. وارد <b>gemini.google.com</b> یا اپلیکیشن جمنای شوید.\n` +
+        `۲. گوشه بالا روی <b>نشان دایره‌ای اکانت خود</b> بزنید.\n` +
+        `۳. عکسی بفرستید که هم <b>ایمیل/آواتار حساب</b> و هم وضعیت <b>PRO</b> کاملاً خوانا باشد.`;
 
     try {
         await bot.telegram.sendMessage(order.telegramChatId, msg, {

@@ -782,11 +782,15 @@ function initTelegramBot() {
                 });
 
                 await ctx.reply(
-                    `📸 <b>ارسال عکس پرو شدن اکانت</b>\n` +
+                    `📸 <b>ارسال عکس تایید پرو شدن اکانت</b>\n` +
                     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
                     `🔖 سفارش: <code>${escapeHtml(orderId)}</code>\n` +
                     `📧 ایمیل: <code>${escapeHtml(order.customerEmail)}</code>\n\n` +
-                    `لطفاً یک <b>تصویر (اسکرین‌شات)</b> واضح از صفحه پرو شدن اکانت خود همینجا ارسال کنید.`,
+                    `🔍 <b>راهنمای سریع بررسی و عکس‌گرفتن:</b>\n` +
+                    `۱. وارد سایت یا اپلیکیشن <b>جمنای</b> (<code>gemini.google.com</code>) شوید.\n` +
+                    `۲. مطمئن شوید با همین ایمیل وارد شده‌اید، سپس در گوشه بالا روی <b>نشان دایره‌ای اکانت</b> خود بزنید.\n` +
+                    `۳. طوری اسکرین‌شات بگیرید که هم <b>ایمیل/نشان دایره‌ای حساب</b> و هم عبارت <b>PRO / Gemini Advanced</b> دیده شود.\n\n` +
+                    `👇 <i>همینجا تصویر اسکرین‌شات را ارسال کنید:</i>`,
                     {
                         parse_mode: 'HTML',
                         ...Markup.inlineKeyboard([[Markup.button.callback('❌ انصراف', 'cancel_invoice')]])
@@ -1684,7 +1688,8 @@ function initTelegramBot() {
             if (state?.action === 'WAITING_FAMILY_PRO_PHOTO') {
                 if (!ctx.message?.photo || ctx.message.photo.length === 0) {
                     return ctx.reply(
-                        '📸 لطفاً یک <b>عکس (اسکرین‌شات)</b> واضح از صفحه پرو شدن اکانت ارسال کنید تا بتوانیم تایید نماییم.',
+                        '📸 لطفاً یک <b>عکس (اسکرین‌شات)</b> بفرستید:\n' +
+                        'وارد <b>gemini.google.com</b> شوید ← روی <b>نشان دایره‌ای اکانتتان</b> بزنید ← طوری عکس بگیرید که ایمیل و وضعیت <b>PRO</b> دیده شود.',
                         {
                             parse_mode: 'HTML',
                             ...Markup.inlineKeyboard([[Markup.button.callback('❌ انصراف', 'cancel_invoice')]])
