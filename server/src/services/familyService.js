@@ -25,6 +25,24 @@ function escapeHtml(text) {
         .replace(/>/g, '&gt;');
 }
 
+function toEnglishDigits(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x06F0))
+        .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660));
+}
+
+function formatCardDashed(raw) {
+    const digits = toEnglishDigits(raw).replace(/\D/g, '');
+    return digits.match(/.{1,4}/g)?.join('-') || digits;
+}
+
+function parseNumericInput(raw) {
+    const cleaned = toEnglishDigits(raw).replace(/[,\s٬،]/g, '').trim();
+    if (!/^-?\d+$/.test(cleaned)) return NaN;
+    return parseInt(cleaned, 10);
+}
+
 function formatToman(amount) {
     const n = Math.round(Number(amount) || 0);
     return n.toLocaleString('en-US');
@@ -201,7 +219,7 @@ async function getCardAndCryptoInfo() {
     }
     const rate = await paymentService.getWallexRate();
     return {
-        cardNumber: (settings.card_number || '6037-9979-1234-5678').replace(/\D/g, ''),
+        cardNumber: toEnglishDigits(settings.card_number || '6037-9979-1234-5678').replace(/\D/g, ''),
         rawCardNumber: settings.card_number || '6037-9979-1234-5678',
         cardHolder: settings.card_holder || 'مدیریت سیم‌جت',
         bankName: settings.card_bank || 'بانک ملی ایران',
@@ -210,6 +228,56 @@ async function getCardAndCryptoInfo() {
         trc20Address: process.env.WALLEX_USDT_TRC20_ADDRESS || 'TD8ue5Ta8S9Hu1K1MwiVmRmKrcTsweD7xP',
         rate
     };
+}
+
+async function saveCardSetting(key, value) {
+    const db = getDb();
+    await db.run(
+        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+        [key, String(value)]
+    );
+    saveDatabase();
+}
+
+async function adjustPlanStockByDelta(planId, delta) {
+    const db = getDb();
+    const numericPlanId = parseInt(planId, 10);
+    const plan = await getFamilyPlanById(numericPlanId);
+    if (!plan) return null;
+    const nextStock = Math.max(0, plan.stockCount + (parseInt(delta, 10) || 0));
+    await db.run(
+        'UPDATE family_plans SET stock_count = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [nextStock, numericPlanId]
+    );
+    saveDatabase();
+    return { ...plan, stockCount: nextStock };
+}
+
+async function setPlanStockExact(planId, exactStock) {
+    const db = getDb();
+    const numericPlanId = parseInt(planId, 10);
+    const plan = await getFamilyPlanById(numericPlanId);
+    if (!plan) return null;
+    const nextStock = Math.max(0, parseInt(exactStock, 10) || 0);
+    await db.run(
+        'UPDATE family_plans SET stock_count = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [nextStock, numericPlanId]
+    );
+    saveDatabase();
+    return { ...plan, stockCount: nextStock };
+}
+
+async function getRecentFamilyOrders(limit = 100) {
+    const db = getDb();
+    const res = await db.exec(
+        `SELECT ${ORDER_SELECT_COLS}
+         FROM family_orders fo
+         LEFT JOIN users u ON fo.user_id = u.id
+         ORDER BY fo.id DESC
+         LIMIT ?`,
+        [limit]
+    );
+    return res.length > 0 ? res[0].values.map(mapOrderRow) : [];
 }
 
 /**
@@ -337,6 +405,9 @@ module.exports = {
     STATUS_LABELS_FA,
     ORDER_SELECT_COLS,
     escapeHtml,
+    toEnglishDigits,
+    formatCardDashed,
+    parseNumericInput,
     formatToman,
     toBool,
     isValidEmail,
@@ -349,6 +420,10 @@ module.exports = {
     getFamilyOrderByOrderId,
     getLatestOrderByTelegramStatus,
     getCardAndCryptoInfo,
+    saveCardSetting,
+    adjustPlanStockByDelta,
+    setPlanStockExact,
+    getRecentFamilyOrders,
     createFamilyOrder,
     restoreOrderStock
 };

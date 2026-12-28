@@ -26,6 +26,14 @@ const {
     notifyAdminProProof,
     notifyAdminFamilyPaymentProof
 } = require('./familyNotifier');
+const {
+    registerAdminPanelHandlers,
+    handleAdminTextInput
+} = require('./telegramAdminPanel');
+
+function getAdminTgId() {
+    return process.env.TELEGRAM_ADMIN_ID ? parseInt(process.env.TELEGRAM_ADMIN_ID, 10) : 7725037224;
+}
 
 let bot = null;
 
@@ -72,14 +80,20 @@ async function getOrCreateTelegramUser(ctx) {
 }
 
 /**
- * کیبورد اصلی ریپلای (کوتاه، تمیز و ۲ ستونه)
+ * کیبورد اصلی ریپلای — فعلاً فقط محصول جمنای فمیلی (و دکمه پنل مدیریت فقط برای ادمین)
  */
-function getMainKeyboard() {
+function getMainKeyboard(isAdmin = false) {
+    const firstRow = isAdmin
+        ? ['💎 سفارش جمنای فمیلی', '👑 پنل مدیریت']
+        : ['💎 سفارش جمنای فمیلی'];
     return Markup.keyboard([
-        ['👨‍👩‍👧‍👦 اکانت‌های فمیلی', '💎 خرید جمنای پرو'],
-        ['🛡 خرید ویندسکرایب', '💰 موجودی و شارژ'],
+        firstRow,
         ['📋 سوابق سفارش‌ها', '☎️ پشتیبانی و راهنما']
     ]).resize();
+}
+
+function getMainKeyboardForCtx(ctx) {
+    return getMainKeyboard(ctx?.from?.id === getAdminTgId());
 }
 
 /**
@@ -112,21 +126,21 @@ async function handleFamilyMenu(ctx) {
         userStates.delete(ctx.from.id);
         const { plans, totalStock } = await getFamilyPlans({ includeInactive: false });
 
-        let msg = `👨‍👩‍👧‍👦 <b>سفارش اکانت‌های فمیلی (پرداخت پس از پرو شدن!)</b>\n` +
+        let msg = `💎 <b>سفارش جمنای فمیلی (پرداخت پس از پرو شدن!)</b>\n` +
             `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-            `📦 <b>موجودی کل فعلی:</b> <b>${totalStock} اکانت فمیلی آماده</b>\n\n` +
+            `📦 <b>موجودی کل فعلی:</b> <b>${totalStock} اکانت جمنای فمیلی آماده</b>\n\n` +
             `✨ <b>فرآیند خرید مطمئن (اول فعال‌سازی، بعد پرداخت):</b>\n` +
             `۱️⃣ پلن مورد نظرتان را انتخاب کرده و <b>ایمیل</b> خود را ارسال می‌کنید.\n` +
             `۲️⃣ اکانتتان را فعال می‌کنیم و <b>راهنمای فعال‌سازی</b> همینجا ارسال می‌شود.\n` +
             `۳️⃣ بعد از اینکه اکانتتان <b>پرو شد</b>، یک <b>عکس (اسکرین‌شات)</b> ارسال می‌کنید.\n` +
-            `۴️⃣ پس از تایید ما، <b>مبلغ را واریز</b> می‌کنید! ✅\n\n` +
+            `۴️⃣ پس از تایید ما، <b>مبلغ را کارت به کارت یا با تتر واریز</b> می‌کنید! ✅\n\n` +
             `👇 <i>یکی از پلن‌های زیر را انتخاب نمایید:</i>`;
 
         if (plans.length === 0) {
             msg += `\n\n⚠️ در حال حاضر هیچ پلن فعالی تعریف نشده است.`;
             return ctx.reply(msg, {
                 parse_mode: 'HTML',
-                ...getMainKeyboard(),
+                ...getMainKeyboardForCtx(ctx),
                 ...Markup.inlineKeyboard([[Markup.button.callback('🔙 بازگشت به منوی اصلی', 'back_to_main')]])
             });
         }
@@ -141,7 +155,7 @@ async function handleFamilyMenu(ctx) {
 
         await ctx.reply(msg, {
             parse_mode: 'HTML',
-            ...getMainKeyboard(),
+            ...getMainKeyboardForCtx(ctx),
             ...Markup.inlineKeyboard(buttons)
         });
     } catch (err) {
@@ -190,7 +204,7 @@ async function startFamilyEmailPrompt(ctx, planId) {
 
         await ctx.reply(msg, {
             parse_mode: 'HTML',
-            ...getMainKeyboard(),
+            ...getMainKeyboardForCtx(ctx),
             ...Markup.inlineKeyboard([
                 [Markup.button.callback('❌ انصراف و بازگشت', 'cancel_invoice')]
             ])
@@ -247,7 +261,7 @@ async function showFamilyOrderCurrentStep(ctx, order) {
 
     await ctx.reply(body, {
         parse_mode: 'HTML',
-        ...getMainKeyboard(),
+        ...getMainKeyboardForCtx(ctx),
         ...Markup.inlineKeyboard(buttons)
     });
 }
@@ -268,31 +282,32 @@ async function sendMainMenu(ctx, isEdit = false) {
     try {
         const user = await getOrCreateTelegramUser(ctx);
         userStates.delete(ctx.from.id);
+        const isAdm = ctx.from.id === getAdminTgId();
+        const { totalStock } = await getFamilyPlans({ includeInactive: false });
 
         const name = ctx.from.first_name || 'کاربر گرامی';
-        const welcomeHtml = `✨ <b>به سامانه هوشمند سیم‌جت خوش آمدید</b>\n` +
+        const welcomeHtml = `✨ <b>به ربات رسمی سیم‌جت (جمنای فمیلی) خوش آمدید</b>\n` +
             `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-            `🚀 <b>ارائه‌دهنده سرویس‌های قانونی و بین‌المللی:</b>\n` +
-            `▫️ <b>اکانت‌های فمیلی (۲، ۴ و ۶ میلیون تومان):</b> اول فعال‌سازی و تایید پرو شدن، بعد پرداخت!\n` +
-            `▫️ <b>فیلترشکن ویندسکرایب Pro:</b> اتصال همزمان ۱۰ تا ۱۵ کاربر بدون محدودیت + ترافیک نامحدود\n` +
-            `▫️ <b>اکانت جمنای پرو ۱۸ ماهه:</b> مدل‌های 4 Argon و 3.1 Pro + ۲ تا ۵ ترابایت ابری Google Drive\n\n` +
-            `╭ 👤 <b>حساب کاربری:</b> ${name}\n` +
-            `├ 🆔 <b>شناسه:</b> <code>${ctx.from.id}</code>\n` +
-            `╰ 💰 <b>موجودی کیف‌پول:</b> <b>${user.balance.toFixed(2)} دلار</b>\n\n` +
-            `👇 <i>جهت خرید سرویس یا افزایش موجودی از منوی زیر انتخاب نمایید:</i>`;
+            `💎 <b>سرویس فعال فعلی: جمنای فمیلی (Gemini Family)</b>\n` +
+            `▫️ پلن‌های <b>۲، ۴ و ۶ میلیون تومان</b> (فعلاً <b>${totalStock} عدد</b> موجود)\n` +
+            `▫️ <b>بدون پرداخت اولیه:</b> اول ایمیل می‌دهید ← فعال‌سازی و راهنما ← ارسال عکس پرو شدن ← تایید و سپس واریز <b>کارت به کارت</b> یا تتر!\n\n` +
+            `╭ 👤 <b>حساب کاربری:</b> ${escapeHtml(name)}\n` +
+            `╰ 🆔 <b>شناسه:</b> <code>${ctx.from.id}</code>\n\n` +
+            `👇 <i>برای ثبت سفارش از دکمه زیر استفاده فرمایید:</i>`;
+
+        const inlineRows = [
+            [Markup.button.callback(`💎 سفارش جمنای فمیلی (${totalStock} عدد موجود)`, 'action_family_menu')],
+            [Markup.button.callback('📋 سوابق سفارش‌های من', 'action_orders_menu')]
+        ];
+        if (isAdm) {
+            inlineRows.push([Markup.button.callback('👑 ورود به پنل مدیریت', 'adm_home')]);
+        }
 
         if (isEdit && ctx.callbackQuery) {
             try {
                 await ctx.editMessageText(welcomeHtml, {
                     parse_mode: 'HTML',
-                    ...Markup.inlineKeyboard([
-                        [Markup.button.callback('👨‍👩‍👧‍👦 اکانت‌های فمیلی (پرداخت پس از پرو)', 'action_family_menu')],
-                        [
-                            Markup.button.callback('🛡 ویندسکرایب', 'action_buy_menu'),
-                            Markup.button.callback('💎 جمنای پرو ۱۸ ماهه', 'action_buy_gemini')
-                        ],
-                        [Markup.button.callback('💰 افزایش موجودی / شارژ', 'charge_card')]
-                    ])
+                    ...Markup.inlineKeyboard(inlineRows)
                 });
                 return;
             } catch (e) {
@@ -302,11 +317,12 @@ async function sendMainMenu(ctx, isEdit = false) {
 
         await ctx.reply(welcomeHtml, {
             parse_mode: 'HTML',
-            ...getMainKeyboard()
+            ...getMainKeyboard(isAdm),
+            ...Markup.inlineKeyboard(inlineRows)
         });
     } catch (err) {
         console.error('sendMainMenu error:', err);
-        ctx.reply('خطایی رخ داد، لطفاً دوباره تلاش فرمایید.', getMainKeyboard());
+        ctx.reply('خطایی رخ داد، لطفاً دوباره تلاش فرمایید.', getMainKeyboardForCtx(ctx));
     }
 }
 
@@ -530,13 +546,9 @@ async function handleOrders(ctx) {
 
         if (!hasWs && !hasGemini && !hasFamily) {
             return ctx.reply('شما هنوز هیچ سفارشی در سیستم ثبت نکرده‌اید.', {
-                ...getMainKeyboard(),
+                ...getMainKeyboardForCtx(ctx),
                 ...Markup.inlineKeyboard([
-                    [Markup.button.callback('👨‍👩‍👧‍👦 اکانت‌های فمیلی', 'action_family_menu')],
-                    [
-                        Markup.button.callback('🛡 ویندسکرایب', 'action_buy_menu'),
-                        Markup.button.callback('💎 جمنای پرو', 'action_buy_gemini')
-                    ],
+                    [Markup.button.callback('💎 سفارش جمنای فمیلی', 'action_family_menu')],
                     [Markup.button.callback('🔙 بازگشت به منوی اصلی', 'back_to_main')]
                 ])
             });
@@ -546,7 +558,7 @@ async function handleOrders(ctx) {
             `━━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
         if (hasFamily) {
-            msg += `👨‍👩‍👧‍👦 <b>سفارش‌های اکانت فمیلی:</b>\n`;
+            msg += `💎 <b>سفارش‌های جمنای فمیلی:</b>\n`;
             for (const order of familyOrdersRes[0].values) {
                 const [orderId, planName, customerEmail, priceToman, status, createdAt] = order;
                 const dateStr = new Date(createdAt).toLocaleDateString('fa-IR');
@@ -587,7 +599,7 @@ async function handleOrders(ctx) {
 
         await ctx.reply(msg, {
             parse_mode: 'HTML',
-            ...getMainKeyboard(),
+            ...getMainKeyboardForCtx(ctx),
             ...Markup.inlineKeyboard([
                 [Markup.button.callback('🔙 بازگشت به منوی اصلی', 'back_to_main')]
             ])
@@ -611,8 +623,9 @@ async function handleSupport(ctx) {
 
     await ctx.reply(helpMsg, {
         parse_mode: 'HTML',
-        ...getMainKeyboard(),
+        ...getMainKeyboardForCtx(ctx),
         ...Markup.inlineKeyboard([
+            [Markup.button.callback('💎 سفارش جمنای فمیلی', 'action_family_menu')],
             [Markup.button.callback('🔙 بازگشت به منوی اصلی', 'back_to_main')]
         ])
     });
@@ -638,15 +651,13 @@ function initTelegramBot() {
             console.error(`❌ Telegram bot unhandled error on ${ctx?.updateType || 'unknown'}:`, err?.message || err);
         });
 
-        // تنظیم دستورات رسمی تلگرام (دکمه دائمی Menu کنار کادر پیام)
+        // تنظیم دستورات رسمی تلگرام (فعلاً فقط جمنای فمیلی + پنل مدیریت)
         bot.telegram.setMyCommands([
-            { command: 'start', description: '🏠 شروع مجدد و منوی اصلی' },
-            { command: 'family', description: '👨‍👩‍👧‍👦 سفارش اکانت فمیلی (پرداخت پس از پرو)' },
-            { command: 'gemini', description: '💎 خرید اکانت جمنای پرو ۱۸ ماهه' },
-            { command: 'windscribe', description: '🛡 خرید اکانت ویندسکرایب' },
-            { command: 'wallet', description: '💰 موجودی و شارژ کیف‌پول' },
-            { command: 'orders', description: '📋 سوابق خریدهای من' },
+            { command: 'start', description: '🏠 منوی اصلی' },
+            { command: 'family', description: '💎 سفارش جمنای فمیلی (پرداخت پس از پرو)' },
+            { command: 'orders', description: '📋 سوابق سفارش‌های من' },
             { command: 'support', description: '☎️ پشتیبانی و راهنما' },
+            { command: 'admin', description: '👑 پنل مدیریت (مخصوص ادمین)' },
             { command: 'cancel', description: '❌ لغو عملیات و بازگشت' }
         ]).catch((err) => {
             console.warn('Could not set telegram commands:', err.message);
@@ -701,27 +712,41 @@ function initTelegramBot() {
         // ۲. لغو عملیات (Cancel)
         bot.command('cancel', async (ctx) => {
             userStates.delete(ctx.from.id);
-            await ctx.reply('❌ عملیات جاری لغو گردید.', getMainKeyboard());
+            await ctx.reply('❌ عملیات جاری لغو گردید.', getMainKeyboardForCtx(ctx));
             return sendMainMenu(ctx);
         });
         bot.action('cancel_invoice', async (ctx) => {
             await ctx.answerCbQuery('عملیات لغو شد');
             userStates.delete(ctx.from.id);
-            await ctx.reply('❌ عملیات لغو شد و به منوی اصلی بازگشتید.', getMainKeyboard());
+            await ctx.reply('❌ عملیات لغو شد و به منوی اصلی بازگشتید.', getMainKeyboardForCtx(ctx));
             return sendMainMenu(ctx);
         });
 
         const menuGuard = (handler) => (ctx, next) => {
             const st = userStates.get(ctx.from?.id);
             const txt = (ctx.message?.text || '').trim();
-            const isExactButton = /^(👨‍👩‍👧‍👦|🛡|💎|💰|📋|☎️|🏠)/.test(txt);
-            if (!isExactButton && (st?.action === 'WAITING_FAMILY_EMAIL' || st?.action === 'ADMIN_WAITING_FAM_GUIDE')) {
+            const isExactButton = /^(👨‍👩‍👧‍👦|👑|🛡|💎|💰|📋|☎️|🏠)/.test(txt);
+            const inTextInputState = st?.action === 'WAITING_FAMILY_EMAIL' || st?.action?.startsWith('ADMIN_');
+            if (!isExactButton && inTextInputState) {
                 return next();
             }
             return handler(ctx);
         };
 
-        // ۲.۵ اکانت‌های فمیلی (۲، ۴ و ۶ میلیونی — پرداخت پس از پرو شدن)
+        // ثبت هندلرهای پنل مدیریت کامل داخل ربات (مخصوص ادمین)
+        registerAdminPanelHandlers(bot, {
+            adminId,
+            userStates,
+            getMainKeyboard
+        });
+
+        // دکمه inline سوابق سفارش‌ها
+        bot.action('action_orders_menu', async (ctx) => {
+            await ctx.answerCbQuery();
+            return handleOrders(ctx);
+        });
+
+        // ۲.۵ جمنای فمیلی (۲، ۴ و ۶ میلیونی — پرداخت پس از پرو شدن)
         bot.hears(/(فمیلی|family)/i, menuGuard(handleFamilyMenu));
         bot.command(['family', 'buy_family'], handleFamilyMenu);
         bot.action('action_family_menu', async (ctx) => {
@@ -1096,12 +1121,12 @@ function initTelegramBot() {
             return handleBuyWindscribe(ctx);
         });
 
-        // ۴. خرید جمنای پرو ۱۸ ماهه
-        bot.hears(/(جمنای|gemini)/i, menuGuard(handleBuyGemini));
-        bot.command(['gemini', 'buy_gemini'], handleBuyGemini);
+        // ۴. خرید جمنای → فعلاً فقط محصول جمنای فمیلی فعال است
+        bot.hears(/(جمنای|gemini)/i, menuGuard(handleFamilyMenu));
+        bot.command(['gemini', 'buy_gemini'], handleFamilyMenu);
         bot.action('action_buy_gemini', async (ctx) => {
             await ctx.answerCbQuery();
-            return handleBuyGemini(ctx);
+            return handleFamilyMenu(ctx);
         });
 
         // ۵. اکشن نهایی تأیید خرید اکانت ویندسکرایب (`buy_ws_...`)
@@ -1496,8 +1521,9 @@ function initTelegramBot() {
             // خروج سریع در صورت ارسال دستورات عمومی یا دکمه‌های منو
             if (rawText) {
                 const isCancelWord = /^(انصراف|لغو|بازگشت|منوی اصلی)$/i.test(rawText) || rawText === '/cancel';
-                const isMenuBtn = rawText.startsWith('/') || /^(🏠|👨‍👩‍👧‍👦|🛡|💎|💰|📋|☎️)/.test(rawText);
-                const isMenuKeyword = !state || (state.action !== 'WAITING_FAMILY_EMAIL' && state.action !== 'ADMIN_WAITING_FAM_GUIDE')
+                const isMenuBtn = rawText.startsWith('/') || /^(🏠|👑|👨‍👩‍👧‍👦|🛡|💎|💰|📋|☎️)/.test(rawText);
+                const inFreeTextState = state && (state.action === 'WAITING_FAMILY_EMAIL' || state.action?.startsWith('ADMIN_'));
+                const isMenuKeyword = !inFreeTextState
                     ? /^(انصراف|لغو|بازگشت|منوی اصلی|شروع|خرید|موجودی|سوابق|سفارش|پشتیبانی|جمنای|ویندسکرایب|فمیلی)/i.test(rawText)
                     : false;
 
@@ -1505,12 +1531,18 @@ function initTelegramBot() {
                     if (state) {
                         userStates.delete(ctx.from.id);
                         if (isCancelWord) {
-                            await ctx.reply('❌ عملیات جاری لغو شد.', getMainKeyboard());
+                            await ctx.reply('❌ عملیات جاری لغو شد.', getMainKeyboardForCtx(ctx));
                             return sendMainMenu(ctx);
                         }
                     }
                     return next();
                 }
+            }
+
+            // ۱۱.۰.صف) پردازش ورودی‌های متنی پنل مدیریت ادمین (افزودن/کاستن موجودی، قیمت، شماره کارت، راهنما)
+            if (state?.action?.startsWith('ADMIN_') && state.action !== 'ADMIN_WAITING_FAM_GUIDE') {
+                const handled = await handleAdminTextInput(ctx, state, rawText, { adminId, userStates });
+                if (handled) return;
             }
 
             // پشتیبانی ضد-ری‌استارت (مثلاً پس از خوابیدن و بیدار شدن Render):

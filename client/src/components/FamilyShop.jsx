@@ -87,6 +87,10 @@ export default function FamilyShop({
   const [loadingAdmin, setLoadingAdmin] = useState(false);
   const [orderFilter, setOrderFilter] = useState('ALL');
 
+  // Inline Card-to-Card settings state (synced with Telegram bot)
+  const [cardDraft, setCardDraft] = useState({ cardNumber: '', cardHolder: '', bankName: '', enabled: true });
+  const [savingCard, setSavingCard] = useState(false);
+
   // New plan form
   const [showNewPlanForm, setShowNewPlanForm] = useState(false);
   const [newPlan, setNewPlan] = useState({
@@ -176,6 +180,17 @@ export default function FamilyShop({
         if (data.rate) setRate(data.rate);
         if (data.botUsername) setBotUsername(data.botUsername);
         if (data.stats && onStockChange) onStockChange(data.stats.totalStock || 0);
+      }
+
+      const cardRes = await fetch('/api/payment/admin/card-settings', { headers: authHeaders });
+      const cardData = await cardRes.json();
+      if (cardData.success) {
+        setCardDraft({
+          cardNumber: cardData.cardNumber || '',
+          cardHolder: cardData.cardHolder || '',
+          bankName: cardData.bankName || '',
+          enabled: cardData.enabled !== false
+        });
       }
     } catch (e) {
       console.error('fetchAdminFamilyOverview error:', e);
@@ -363,6 +378,29 @@ export default function FamilyShop({
     }
   };
 
+  // Admin: save Card-to-Card settings
+  const handleSaveCardSettings = async (e) => {
+    e.preventDefault();
+    try {
+      setSavingCard(true);
+      const res = await fetch('/api/payment/admin/card-settings', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(cardDraft)
+      });
+      const data = await res.json();
+      if (data.success) {
+        onShowToast(data.message || 'تنظیمات کارت به کارت ذخیره شد.', 'success');
+      } else {
+        onShowToast(data.message || 'خطا در ذخیره تنظیمات کارت', 'error');
+      }
+    } catch (err) {
+      onShowToast('خطا در ارتباط با سرور', 'error');
+    } finally {
+      setSavingCard(false);
+    }
+  };
+
   // Admin: save default instructions
   const handleSaveDefaultInstructions = async () => {
     try {
@@ -519,7 +557,7 @@ export default function FamilyShop({
           </div>
           <div>
             <h1 className="text-xl sm:text-2xl font-black text-white flex items-center gap-2 flex-wrap">
-              <span>اکانت‌های فمیلی (Family Pro)</span>
+              <span>جمنای فمیلی (Gemini Family)</span>
               <span className="text-[11px] bg-gradient-to-r from-emerald-500/25 to-teal-500/25 border border-emerald-400/40 text-emerald-300 font-black px-3 py-0.5 rounded-full">
                 اول فعال‌سازی، بعد پرداخت!
               </span>
@@ -1052,6 +1090,68 @@ export default function FamilyShop({
               })}
             </div>
           </div>
+
+          {/* Inline Card-to-Card Settings Editor */}
+          <form onSubmit={handleSaveCardSettings} className="glass-panel rounded-3xl p-6 border border-emerald-500/25 shadow-xl space-y-4">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <h3 className="font-black text-white text-sm flex items-center gap-2">
+                <i className="fa-solid fa-credit-card text-emerald-400"></i>
+                <span>تعریف شماره کارت و وضعیت پرداخت کارت به کارت</span>
+              </h3>
+              <label className="flex items-center gap-2 text-xs font-bold cursor-pointer bg-slate-900/80 border border-white/10 px-3 py-1.5 rounded-xl">
+                <input
+                  type="checkbox"
+                  checked={!!cardDraft.enabled}
+                  onChange={e => setCardDraft(prev => ({ ...prev, enabled: e.target.checked }))}
+                  className="accent-emerald-400"
+                />
+                <span className={cardDraft.enabled ? 'text-emerald-300' : 'text-rose-300'}>
+                  {cardDraft.enabled ? 'کارت به کارت فعال است' : 'کارت به کارت غیرفعال است'}
+                </span>
+              </label>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">شماره کارت (۱۶ رقمی):</label>
+                <input
+                  required
+                  value={cardDraft.cardNumber}
+                  onChange={e => setCardDraft(prev => ({ ...prev, cardNumber: e.target.value }))}
+                  placeholder="6037-9979-1234-5678"
+                  className="w-full bg-slate-900/90 border border-white/15 rounded-xl px-3 py-2.5 text-sm font-mono font-bold text-emerald-300 dir-ltr text-center focus:outline-none focus:border-emerald-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">نام صاحب حساب:</label>
+                <input
+                  required
+                  value={cardDraft.cardHolder}
+                  onChange={e => setCardDraft(prev => ({ ...prev, cardHolder: e.target.value }))}
+                  placeholder="نام و نام خانوادگی"
+                  className="w-full bg-slate-900/90 border border-white/15 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">نام بانک:</label>
+                <input
+                  required
+                  value={cardDraft.bankName}
+                  onChange={e => setCardDraft(prev => ({ ...prev, bankName: e.target.value }))}
+                  placeholder="بانک پاسارگاد / ملی / ملت"
+                  className="w-full bg-slate-900/90 border border-white/15 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-400"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingCard}
+                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-xs cursor-pointer disabled:opacity-50"
+              >
+                {savingCard ? 'در حال ذخیره...' : 'ذخیره اطلاعات کارت بانکی'}
+              </button>
+            </div>
+          </form>
 
           {/* Default Activation Guide Editor */}
           <div className="glass-panel rounded-3xl p-6 border border-white/10 shadow-xl space-y-3">

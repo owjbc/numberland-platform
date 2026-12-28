@@ -22,7 +22,7 @@ export default function Header({ balance, onOpenWallet, user, onLogout, tomanRat
                   </span>
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 hidden sm:block">سامانه هوشمند خدمات آنلاین و شماره مجازی بین‌المللی</p>
+              <p className="text-[11px] text-slate-400 hidden sm:block">سفارش جمنای فمیلی — پرداخت کارت به کارت یا تتر پس از پرو شدن</p>
             </div>
           </div>
 

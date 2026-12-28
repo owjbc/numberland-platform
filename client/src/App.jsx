@@ -168,7 +168,7 @@ function AuthPage({ onLogin }) {
               PRO
             </span>
           </h1>
-          <p className="text-xs text-slate-400 mt-1">سامانه شماره مجازی بین‌المللی، ویندسکرایب و جمنای پرو</p>
+          <p className="text-xs text-slate-400 mt-1">سامانه سفارش اکانت‌های جمنای فمیلی (پرداخت پس از پرو شدن)</p>
         </div>
 
         {/* Tabs */}
@@ -323,7 +323,7 @@ function AuthPage({ onLogin }) {
 function MainApp({ user, onLogout }) {
   const [balance, setBalance] = useState(user.balance || 0);
   const [tomanRate, setTomanRate] = useState(191208);
-  const [activeTab, setActiveTab] = useState('buy');
+  const [activeTab, setActiveTab] = useState('family');
 
   // Selection State
   const [selectedCountry, setSelectedCountry] = useState('usa');
