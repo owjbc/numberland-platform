@@ -158,6 +158,33 @@ function getPlanBadgeMeta(plan) {
     return { icon: '💎', tag: '', monthlyNote: '', shortLabel: name };
 }
 
+const BOT_SHORT_DESCRIPTION = '💎 جمنای فمیلی + پرو شدن کامل ورکسپیس گوگل | ۳، ۶ و ۱۲ ماهه | اول فعال‌سازی، بعد پرداخت! @Havaeiop';
+const BOT_DESCRIPTION =
+    '💎 جمنای فمیلی | ارتقای کامل ورکسپیس گوگل به Pro\n\n' +
+    'با فعال‌سازی روی ایمیل شخصی شما، کل اکوسیستم گوگل پرو می‌شود:\n' +
+    '🧠 دسترسی به مدل‌های پیشرفته Gemini Pro\n' +
+    '📧 هوش مصنوعی داخل Gmail، Docs، Sheets، Slides و Meet\n' +
+    '☁️ فضای ابری بالا در Google Drive + امکانات حرفه‌ای NotebookLM\n\n' +
+    '⚡ ۳ ماهه (۲م) · ⭐ ۶ ماهه (۴م) · 👑 ۱۲ ماهه (۶.۵م)\n\n' +
+    '🛡 بدون پیش‌پرداخت:\n' +
+    'اول ایمیل ← فعال‌سازی و تایید پرو شدن ← بعد واریز (کارت‌به‌کارت یا تتر)\n\n' +
+    '💬 پشتیبانی: @Havaeiop';
+
+function getWorkspaceProPerksBlock(RLM = '\u200F') {
+    return (
+        `${RLM}🚀 <b>با این اکانت، کل Google Workspace شما پرو می‌شود!</b>\n` +
+        `<blockquote>` +
+        `${RLM}🧠 <b>Gemini Pro:</b> دسترسی به مدل‌های پیشرفته و تحلیل عمیق\n` +
+        `${RLM}📧 <b>Gmail Pro:</b> نوشتن، خلاصه‌سازی و پاسخ هوشمند ایمیل‌ها\n` +
+        `${RLM}📝 <b>Docs • 📊 Sheets • 🎞 Slides:</b> هوش مصنوعی داخل همه ابزارها\n` +
+        `${RLM}🎥 <b>Google Meet:</b> امکانات هوشمند جلسات و یادداشت‌برداری\n` +
+        `${RLM}☁️ <b>Google Drive:</b> ارتقای فضای ابری روی اکانت شخصی شما\n` +
+        `${RLM}📚 <b>NotebookLM Pro:</b> تحقیق و مطالعه حرفه‌ای با سقف بالاتر\n` +
+        `${RLM}🔒 <b>فعال‌سازی روی جیمیل شخصی شما</b> (بدون نیاز به رمز عبور)` +
+        `</blockquote>`
+    );
+}
+
 /**
  * نمایش منوی خرید جمنای فمیلی با فرمت لوکس و موجودی عددی زنده
  */
@@ -177,10 +204,11 @@ async function handleFamilyMenu(ctx) {
         }).join('\n\n');
 
         let msg =
-            `${RLM}💎 <b>جمنای فمیلی | Google Gemini Pro</b>\n` +
+            `${RLM}💎 <b>جمنای فمیلی | Google Workspace Pro</b>\n` +
             `──────────────\n` +
             `${RLM}🟢 <b>موجودی آماده فعلی:</b> <b>${toPersianDigits(totalStock)} اکانت</b>\n\n` +
-            (plans.length > 0 ? `<blockquote>${planLines}</blockquote>\n\n` : '') +
+            `${getWorkspaceProPerksBlock(RLM)}\n\n` +
+            (plans.length > 0 ? `${RLM}💰 <b>پلن‌ها و موجودی زنده:</b>\n<blockquote>${planLines}</blockquote>\n\n` : '') +
             `${RLM}🛡 <b>خرید بدون ریسک (اول فعال‌سازی، بعد پرداخت):</b>\n` +
             `<blockquote>` +
             `${RLM}▸ <b>۱.</b> پلن را انتخاب کنید و <b>ایمیل</b> خود را بفرستید.\n` +
@@ -356,10 +384,11 @@ async function sendMainMenu(ctx, isEdit = false) {
             `${RLM}✨ <b>به ربات رسمی سیم‌جت خوش آمدید</b>\n` +
             `──────────────\n` +
             `${RLM}سلام <b>${escapeHtml(name)}</b> عزیز! 👋\n\n` +
+            `${getWorkspaceProPerksBlock(RLM)}\n\n` +
             `${RLM}💎 <b>اشتراک‌های جمنای فمیلی (موجودی: ${toPersianDigits(totalStock)} عدد)</b>\n` +
             (plans.length > 0 ? `<blockquote>${planSummary}</blockquote>\n` : '') +
             `${RLM}🛡 <b>اول فعال‌سازی و تایید پرو شدن، بعد پرداخت!</b>\n` +
-            `${RLM}<i>پرداخت کارت به کارت (شتاب) یا تتر (USDT)</i>\n\n` +
+            `${RLM}<i>💳 کارت به کارت (شتاب) یا 🪙 تتر (USDT) · مهلت واریز ۲ ساعت</i>\n\n` +
             `${RLM}👇 <i>از دکمه زیر سفارش خود را ثبت کنید:</i>`;
 
         const inlineRows = [
@@ -720,6 +749,14 @@ function initTelegramBot() {
         // مدیریت خطاهای سراسری ربات برای جلوگیری از کرش
         bot.catch((err, ctx) => {
             console.error(`❌ Telegram bot unhandled error on ${ctx?.updateType || 'unknown'}:`, err?.message || err);
+        });
+
+        // تنظیم بیو و توضیحات صفحه شروع ربات در تلگرام (به صورت خودکار)
+        bot.telegram.setMyShortDescription(BOT_SHORT_DESCRIPTION).catch((err) => {
+            console.warn('Could not set telegram short description:', err.message);
+        });
+        bot.telegram.setMyDescription(BOT_DESCRIPTION).catch((err) => {
+            console.warn('Could not set telegram description:', err.message);
         });
 
         // تنظیم دستورات رسمی تلگرام (فعلاً فقط جمنای فمیلی + پنل مدیریت)
