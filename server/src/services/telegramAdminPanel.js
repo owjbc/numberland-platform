@@ -49,7 +49,7 @@ async function sendAdminHome(ctx, isEdit = false, { userStates, getMainKeyboard 
 
     const html =
         `👑 <b>پنل مدیریت جامع جمنای فمیلی</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `📦 <b>موجودی کل عددی (پلن‌های فعال):</b> <b>${totalStock} عدد</b>\n` +
         `${planSummary}\n\n` +
         `📊 <b>وضعیت سفارشات:</b>\n` +
@@ -87,7 +87,7 @@ async function sendAdminPlansList(ctx, isEdit = true) {
 
     let html =
         `📦 <b>مدیریت موجودی و قیمت پلن‌های جمنای فمیلی</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `──────────────\n` +
         `موجودی کل پلن‌های فعال: <b>${totalStock} عدد</b>\n\n` +
         `👇 <i>برای افزودن/کاستن اکانت، تغییر قیمت یا ویرایش هر پلن روی آن بزنید:</i>`;
 
@@ -120,7 +120,7 @@ async function sendAdminPlanDetail(ctx, planId, isEdit = true) {
 
     const html =
         `⚙️ <b>ویرایش پلن #${plan.id}</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `📌 <b>نام:</b> <b>${escapeHtml(plan.name)}</b>\n` +
         `💰 <b>قیمت:</b> <b>${formatToman(plan.priceToman)} تومان</b> (≈ $${plan.priceUsd.toFixed(2)})\n` +
         `📦 <b>موجودی عددی فعلی:</b> <b>${plan.stockCount} عدد</b>\n` +
@@ -170,7 +170,7 @@ async function sendAdminOrdersList(ctx, isEdit = true) {
     if (openOrders.length === 0) {
         return safeEditOrReply(
             ctx,
-            `📋 <b>سفارشات باز جمنای فمیلی</b>\n━━━━━━━━━━━━━━━━━━━━━━\n\n✅ در حال حاضر هیچ سفارش بازی وجود ندارد!`,
+            `📋 <b>سفارشات باز جمنای فمیلی</b>\n──────────────\n\n✅ در حال حاضر هیچ سفارش بازی وجود ندارد!`,
             Markup.inlineKeyboard([[Markup.button.callback('🔙 بازگشت به پنل مدیریت', 'adm_home')]]),
             isEdit
         );
@@ -186,7 +186,7 @@ async function sendAdminOrdersList(ctx, isEdit = true) {
 
     const html =
         `📋 <b>سفارشات باز جمنای فمیلی (${openOrders.length} مورد)</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `👇 <i>برای مشاهده جزئیات و انجام اقدام روی هر سفارش بزنید:</i>`;
 
     const buttons = openOrders.map(o => [
@@ -218,7 +218,7 @@ async function sendAdminOrderDetail(ctx, orderId, isEdit = true) {
 
     const html =
         `🔎 <b>جزئیات سفارش <code>${escapeHtml(order.orderId)}</code></b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `📦 <b>پلن:</b> ${escapeHtml(order.planName)}\n` +
         `💰 <b>مبلغ:</b> <b>${formatToman(order.priceToman)} تومان</b>\n` +
         `📧 <b>ایمیل مشتری:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
@@ -261,7 +261,7 @@ async function sendAdminCardPanel(ctx, isEdit = true) {
     const card = await getCardAndCryptoInfo();
     const html =
         `💳 <b>تنظیمات پرداخت کارت به کارت (شتاب)</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `📍 <b>وضعیت فعلی:</b> ${card.cardEnabled ? '🟢 <b>فعال</b>' : '🔴 <b>غیرفعال</b>'}\n` +
         `🔢 <b>شماره کارت:</b>\n👉 <code>${escapeHtml(card.rawCardNumber)}</code>\n` +
         `👤 <b>نام صاحب حساب:</b> <b>${escapeHtml(card.cardHolder)}</b>\n` +
@@ -285,7 +285,7 @@ async function sendAdminGuidePanel(ctx, isEdit = true) {
     const guide = await getDefaultInstructions();
     const html =
         `📝 <b>راهنمای پیش‌فرض فعال‌سازی جمنای فمیلی</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `${escapeHtml(guide)}\n\n` +
         `<i>این پیام هنگام زدن دکمه «فعال شد — ارسال راهنما» برای مشتری فرستاده می‌شود.</i>`;
 

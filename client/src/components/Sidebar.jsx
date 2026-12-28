@@ -22,7 +22,7 @@ export default function Sidebar({ activeTab, onSwitchTab, activeNumbersCount = 0
             <span>جمنای فمیلی</span>
           </div>
           <span className="text-[10px] bg-gradient-to-r from-emerald-500/20 to-teal-500/20 border border-emerald-400/40 text-emerald-300 font-black px-2 py-0.5 rounded-full font-mono">
-            {familyTotalStock !== null ? `${familyTotalStock} موجود` : '۲/۴/۶ م'}
+            {familyTotalStock !== null ? `${familyTotalStock} موجود` : '۳/۶/۱۲ ماهه'}
           </span>
         </button>
 

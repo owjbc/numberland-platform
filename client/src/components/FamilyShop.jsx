@@ -38,6 +38,21 @@ const STATUS_BADGES = {
   }
 };
 
+function getPlanTierMeta(plan) {
+  const name = String(plan?.name || '');
+  const price = Number(plan?.priceToman) || 0;
+  if (/(۱۲|12)\s*ماه|سالانه|۱\s*سال|1\s*year/i.test(name)) {
+    return { badge: 'به‌صرفه‌ترین', badgeCls: 'bg-amber-400/20 text-amber-300 border-amber-400/40', icon: 'fa-crown', monthly: Math.round(price / 12000) };
+  }
+  if (/(۶|6)\s*ماه/i.test(name)) {
+    return { badge: 'محبوب‌ترین', badgeCls: 'bg-cyan-400/20 text-cyan-300 border-cyan-400/40', icon: 'fa-star', monthly: Math.round(price / 6000) };
+  }
+  if (/(۳|3)\s*ماه/i.test(name)) {
+    return { badge: 'شروع سریع', badgeCls: 'bg-emerald-400/20 text-emerald-300 border-emerald-400/40', icon: 'fa-bolt', monthly: Math.round(price / 3000) };
+  }
+  return { badge: '', badgeCls: '', icon: 'fa-gem', monthly: 0 };
+}
+
 function formatMillionLabel(toman) {
   const n = Number(toman) || 0;
   if (n >= 1000000 && n % 100000 === 0) {
@@ -563,7 +578,7 @@ export default function FamilyShop({
               </span>
             </h1>
             <p className="text-xs text-slate-400 mt-1">
-              موجودی عددی لحظه‌ای، قیمت‌گذاری ۲، ۴ و ۶ میلیون تومان و مدیریت کامل فرآیند در ربات تلگرام @{botUsername}
+              پلن‌های ۳ ماهه (۲ میلیون)، ۶ ماهه (۴ میلیون) و ۱۲ ماهه (۶.۵ میلیون) با موجودی عددی زنده در سایت و ربات @{botUsername}
             </p>
           </div>
         </div>
@@ -724,23 +739,37 @@ export default function FamilyShop({
                     className={`glass-panel bg-gradient-to-br ${accent} rounded-3xl p-6 border shadow-xl flex flex-col justify-between space-y-5 relative overflow-hidden`}
                   >
                     <div className="space-y-4">
-                      {/* Top row: Plan title + Numeric Stock Count */}
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h3 className="text-base font-black text-white">{plan.name}</h3>
-                          <span className="text-[11px] text-amber-300 font-bold">
-                            {formatMillionLabel(plan.priceToman)}
-                          </span>
-                        </div>
-                        <div className={`px-3 py-1.5 rounded-2xl border text-center min-w-[74px] ${
-                          inStock
-                            ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
-                            : 'bg-rose-500/15 border-rose-400/40 text-rose-300'
-                        }`}>
-                          <div className="text-xl font-black font-mono leading-none">{plan.stockCount}</div>
-                          <div className="text-[10px] font-bold mt-0.5">{inStock ? 'موجود' : 'ناموجود'}</div>
-                        </div>
-                      </div>
+                      {/* Top row: Plan title + Badge + Numeric Stock Count */}
+                      {(() => {
+                        const tier = getPlanTierMeta(plan);
+                        return (
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="space-y-1.5">
+                              {tier.badge && (
+                                <span className={`inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-0.5 rounded-full border ${tier.badgeCls}`}>
+                                  <i className={`fa-solid ${tier.icon} text-[9px]`}></i>
+                                  <span>{tier.badge}</span>
+                                </span>
+                              )}
+                              <h3 className="text-base font-black text-white">{plan.name}</h3>
+                              <span className="text-[11px] text-amber-300 font-bold block">
+                                {formatMillionLabel(plan.priceToman)}
+                                {tier.monthly > 0 && (
+                                  <span className="text-slate-400 font-normal"> · ماهی ~{tier.monthly.toLocaleString('en-US')} هزار ت</span>
+                                )}
+                              </span>
+                            </div>
+                            <div className={`px-3 py-1.5 rounded-2xl border text-center min-w-[74px] ${
+                              inStock
+                                ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                                : 'bg-rose-500/15 border-rose-400/40 text-rose-300'
+                            }`}>
+                              <div className="text-xl font-black font-mono leading-none">{plan.stockCount}</div>
+                              <div className="text-[10px] font-bold mt-0.5">{inStock ? 'موجود' : 'ناموجود'}</div>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {plan.description && (
                         <p className="text-xs text-slate-300 leading-relaxed">{plan.description}</p>

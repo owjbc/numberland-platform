@@ -29,7 +29,7 @@ async function notifyAdminNewFamilyOrder(order) {
 
     const msg =
         `👨‍👩‍👧‍👦 <b>سفارش جدید اکانت فمیلی!</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
         `💰 <b>مبلغ (پس از پرو شدن):</b> <b>${formatToman(order.priceToman)} تومان</b>\n` +
@@ -37,7 +37,7 @@ async function notifyAdminNewFamilyOrder(order) {
         `👤 <b>کاربر:</b> ${tgUserInfo}\n\n` +
         `📧 <b>ایمیل مشتری (برای کپی ضربه بزنید):</b>\n` +
         `👉 <code>${escapeHtml(order.customerEmail)}</code>\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `──────────────\n` +
         `👇 <i>پس از فعال‌سازی/ارسال دعوت روی ایمیل بالا، یکی از دکمه‌های زیر را بزنید:</i>`;
 
     try {
@@ -65,13 +65,13 @@ async function sendFamilyActivationMessage(order, guideText) {
 
     const msg =
         `🎉 <b>اکانت جمنای فمیلی شما فعال‌سازی / دعوت شد!</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
         `📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n\n` +
         `📌 <b>راهنمای فعال‌سازی و بررسی پرو شدن:</b>\n` +
         `${escapeHtml(guideText)}\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `──────────────\n` +
         `📸 <b>مرحله بعد (مهم):</b>\n` +
         `وارد <b>gemini.google.com</b> شوید، روی <b>نشان دایره‌ای اکانتتان</b> (گوشه بالا) بزنید و اسکرین‌شات واضحی که ایمیل و وضعیت <b>PRO</b> در آن دیده شود همینجا بفرستید.\n` +
         `پس از تایید ما که اکانت شما پرو شده، مبلغ (<b>${formatToman(order.priceToman)} تومان</b>) را کارت به کارت یا با تتر واریز می‌کنید.`;
@@ -104,7 +104,7 @@ async function sendFamilyProRejectedMessage(order, reason = '') {
 
     const msg =
         `⚠️ <b>عکس پرو شدن اکانت نیاز به ارسال مجدد دارد</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
         `${reasonBlock}\n` +
@@ -140,14 +140,14 @@ async function sendFamilyPaymentRequestMessage(order) {
 
     const msg =
         `✅ <b>تایید شد! اکانت شما پرو شده است 🎉</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
         `📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n\n` +
         `💵 <b>مبلغ قابل واریز:</b>\n` +
         `👉 <b><code>${formatToman(order.priceToman)} تومان</code></b>\n` +
         `<i>(معادل تقریبی: ${priceUsd} USDT با نرخ لحظه‌ای ${formatToman(payInfo.rate)} تومان)</i>\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `──────────────\n` +
         `👇 <b>حالا لطفاً مبلغ را واریز کنید و روش پرداخت را انتخاب نمایید:</b>`;
 
     const buttons = [];
@@ -182,7 +182,7 @@ async function sendFamilyPaymentRejectedMessage(order, reason = '') {
 
     const msg =
         `⚠️ <b>رسید پرداخت تایید نشد</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `💵 <b>مبلغ:</b> <b>${formatToman(order.priceToman)} تومان</b>\n` +
         `${reasonBlock}\n` +
@@ -215,7 +215,7 @@ async function sendFamilyCompletedMessage(order) {
 
     const msg =
         `🎉 <b>پرداخت شما تایید و سفارش تکمیل شد!</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
         `📧 <b>ایمیل فعال‌شده:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
@@ -249,7 +249,7 @@ async function sendFamilyCancelledMessage(order, reason = '') {
 
     const msg =
         `❌ <b>سفارش اکانت فمیلی لغو شد</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
         `${reasonBlock}\n` +
@@ -283,7 +283,7 @@ async function notifyAdminProProof(order, photoFileId, captionNote = '') {
 
     const caption =
         `📸 <b>عکس پرو شدن اکانت فمیلی — نیازمند تایید</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `🔖 <b>سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
         `💰 <b>مبلغ قابل دریافت:</b> <b>${formatToman(order.priceToman)} تومان</b>\n` +
@@ -323,7 +323,7 @@ async function notifyAdminFamilyPaymentProof(order, { photoFileId = null, tracki
 
     const caption =
         `💰 <b>رسید پرداخت سفارش اکانت فمیلی!</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `🔖 <b>سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
         `💵 <b>مبلغ:</b> <b>${formatToman(order.priceToman)} تومان</b>${usdLine}\n` +

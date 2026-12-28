@@ -119,22 +119,55 @@ async function appendAdminDecision(ctx, noteHtml) {
 }
 
 /**
- * نمایش منوی خرید اکانت‌های فمیلی (۲، ۴ و ۶ میلیونی با موجودی عددی زنده)
+ * برچسب و آیکون جذاب برای پلن‌های ۳ / ۶ / ۱۲ ماهه (و پلن‌های سفارشی)
+ */
+function getPlanBadgeMeta(plan) {
+    const name = String(plan?.name || '');
+    if (/(۱۲|12)\s*ماه|سالانه|۱\s*سال|1\s*year/i.test(name)) {
+        const monthly = Math.round(plan.priceToman / 12000);
+        return { icon: '👑', tag: 'به‌صرفه‌ترین', monthlyNote: `ماهی ~${monthly.toLocaleString('en-US')} هزار ت`, shortLabel: '۱۲ ماهه' };
+    }
+    if (/(۶|6)\s*ماه/i.test(name)) {
+        const monthly = Math.round(plan.priceToman / 6000);
+        return { icon: '⭐', tag: 'محبوب‌ترین', monthlyNote: `ماهی ~${monthly.toLocaleString('en-US')} هزار ت`, shortLabel: '۶ ماهه' };
+    }
+    if (/(۳|3)\s*ماه/i.test(name)) {
+        const monthly = Math.round(plan.priceToman / 3000);
+        return { icon: '⚡', tag: 'شروع سریع', monthlyNote: `ماهی ~${monthly.toLocaleString('en-US')} هزار ت`, shortLabel: '۳ ماهه' };
+    }
+    return { icon: '💎', tag: '', monthlyNote: '', shortLabel: name };
+}
+
+/**
+ * نمایش منوی خرید جمنای فمیلی با فرمت لوکس و موجودی عددی زنده
  */
 async function handleFamilyMenu(ctx) {
     try {
         userStates.delete(ctx.from.id);
         const { plans, totalStock } = await getFamilyPlans({ includeInactive: false });
 
-        let msg = `💎 <b>سفارش جمنای فمیلی (پرداخت پس از پرو شدن!)</b>\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-            `📦 <b>موجودی کل فعلی:</b> <b>${totalStock} اکانت جمنای فمیلی آماده</b>\n\n` +
-            `✨ <b>فرآیند خرید مطمئن (اول فعال‌سازی، بعد پرداخت):</b>\n` +
-            `۱️⃣ پلن مورد نظرتان را انتخاب کرده و <b>ایمیل</b> خود را ارسال می‌کنید.\n` +
-            `۲️⃣ اکانتتان را فعال می‌کنیم و <b>راهنمای فعال‌سازی</b> همینجا ارسال می‌شود.\n` +
-            `۳️⃣ بعد از اینکه اکانتتان <b>پرو شد</b>، یک <b>عکس (اسکرین‌شات)</b> ارسال می‌کنید.\n` +
-            `۴️⃣ پس از تایید ما، <b>مبلغ را کارت به کارت یا با تتر واریز</b> می‌کنید! ✅\n\n` +
-            `👇 <i>یکی از پلن‌های زیر را انتخاب نمایید:</i>`;
+        const planLines = plans.map(plan => {
+            const meta = getPlanBadgeMeta(plan);
+            const stockText = plan.stockCount > 0 ? `<b>${plan.stockCount} عدد</b> موجود` : 'ناموجود';
+            const tagText = meta.tag ? ` <i>(${meta.tag})</i>` : '';
+            const monthlyText = meta.monthlyNote ? ` · ${meta.monthlyNote}` : '';
+            return `${meta.icon} <b>${escapeHtml(plan.name)}</b>${tagText}\n` +
+                `    └ <b>${formatToman(plan.priceToman)} تومان</b>${monthlyText}  |  ${stockText}`;
+        }).join('\n\n');
+
+        let msg =
+            `💎 <b>جمنای فمیلی | Google Gemini Pro</b>\n` +
+            `──────────────\n` +
+            `🟢 <b>موجودی آماده فعلی:</b> <b>${totalStock} اکانت</b>\n\n` +
+            (plans.length > 0 ? `<blockquote>${planLines}</blockquote>\n\n` : '') +
+            `🛡 <b>خرید بدون ریسک (اول فعال‌سازی، بعد پرداخت):</b>\n` +
+            `<blockquote>` +
+            `▸ <b>۱.</b> پلن را انتخاب کنید و <b>ایمیل</b> خود را بفرستید.\n` +
+            `▸ <b>۲.</b> اکانت فعال می‌شود و <b>راهنمای کامل</b> ارسال می‌گردد.\n` +
+            `▸ <b>۳.</b> بعد از پرو شدن، از <b>نشان دایره‌ای اکانت</b> در جمنای عکس می‌فرستید.\n` +
+            `▸ <b>۴.</b> پس از تایید، مبلغ را <b>کارت به کارت یا با تتر</b> واریز می‌کنید ✅` +
+            `</blockquote>\n\n` +
+            `👇 <i>پلن مورد نظرتان را انتخاب کنید:</i>`;
 
         if (plans.length === 0) {
             msg += `\n\n⚠️ در حال حاضر هیچ پلن فعالی تعریف نشده است.`;
@@ -146,9 +179,10 @@ async function handleFamilyMenu(ctx) {
         }
 
         const buttons = plans.map(plan => {
+            const meta = getPlanBadgeMeta(plan);
             const label = plan.stockCount > 0
-                ? `${plan.name} — ${formatToman(plan.priceToman)} ت (${plan.stockCount} عدد)`
-                : `${plan.name} — ناموجود (۰ عدد)`;
+                ? `${meta.icon} ${meta.shortLabel}  •  ${formatToman(plan.priceToman)} تومان  |  ${plan.stockCount} موجود`
+                : `${meta.icon} ${meta.shortLabel}  •  ناموجود`;
             return [Markup.button.callback(label, `fam_plan_${plan.id}`)];
         });
         buttons.push([Markup.button.callback('🔙 بازگشت به منوی اصلی', 'back_to_main')]);
@@ -160,7 +194,7 @@ async function handleFamilyMenu(ctx) {
         });
     } catch (err) {
         console.error('handleFamilyMenu error:', err);
-        ctx.reply('خطا در دریافت لیست اکانت‌های فمیلی.');
+        ctx.reply('خطا در دریافت لیست اکانت‌های جمنای فمیلی.');
     }
 }
 
@@ -197,7 +231,7 @@ async function startFamilyEmailPrompt(ctx, planId) {
             `📦 <b>${escapeHtml(plan.name)}</b>\n` +
             `💰 مبلغ (پس از پرو شدن اکانت): <b>${formatToman(plan.priceToman)} تومان</b>\n` +
             `📊 موجودی فعلی این پلن: <b>${plan.stockCount} عدد</b>\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `──────────────\n\n` +
             `📧 <b>لطفاً ایمیل (Gmail) خود را ارسال فرمایید:</b>\n` +
             `<i>مثال: example@gmail.com</i>\n\n` +
             `💡 <i>فعلاً هیچ مبلغی واریز نمی‌کنید! پس از فعال‌سازی و ارسال عکس پرو شدن اکانت، هزینه دریافت می‌شود.</i>`;
@@ -222,7 +256,7 @@ async function showFamilyOrderCurrentStep(ctx, order) {
     const statusLabel = STATUS_LABELS_FA[order.status] || order.status;
     let body =
         `👨‍👩‍👧‍👦 <b>وضعیت سفارش اکانت فمیلی</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
         `📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
         `📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
@@ -283,17 +317,23 @@ async function sendMainMenu(ctx, isEdit = false) {
         const user = await getOrCreateTelegramUser(ctx);
         userStates.delete(ctx.from.id);
         const isAdm = ctx.from.id === getAdminTgId();
-        const { totalStock } = await getFamilyPlans({ includeInactive: false });
+        const { plans, totalStock } = await getFamilyPlans({ includeInactive: false });
+
+        const planSummary = plans.map(p => {
+            const meta = getPlanBadgeMeta(p);
+            return `${meta.icon} <b>${escapeHtml(meta.shortLabel)}:</b> ${formatToman(p.priceToman)} ت  <i>(${p.stockCount} موجود)</i>`;
+        }).join('\n');
 
         const name = ctx.from.first_name || 'کاربر گرامی';
-        const welcomeHtml = `✨ <b>به ربات رسمی سیم‌جت (جمنای فمیلی) خوش آمدید</b>\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-            `💎 <b>سرویس فعال فعلی: جمنای فمیلی (Gemini Family)</b>\n` +
-            `▫️ پلن‌های <b>۲، ۴ و ۶ میلیون تومان</b> (فعلاً <b>${totalStock} عدد</b> موجود)\n` +
-            `▫️ <b>بدون پرداخت اولیه:</b> اول ایمیل می‌دهید ← فعال‌سازی و راهنما ← ارسال عکس پرو شدن ← تایید و سپس واریز <b>کارت به کارت</b> یا تتر!\n\n` +
-            `╭ 👤 <b>حساب کاربری:</b> ${escapeHtml(name)}\n` +
-            `╰ 🆔 <b>شناسه:</b> <code>${ctx.from.id}</code>\n\n` +
-            `👇 <i>برای ثبت سفارش از دکمه زیر استفاده فرمایید:</i>`;
+        const welcomeHtml =
+            `✨ <b>به ربات رسمی سیم‌جت خوش آمدید</b>\n` +
+            `──────────────\n` +
+            `سلام <b>${escapeHtml(name)}</b> عزیز! 👋\n\n` +
+            `💎 <b>اشتراک‌های جمنای فمیلی (موجودی: ${totalStock} عدد)</b>\n` +
+            (plans.length > 0 ? `<blockquote>${planSummary}</blockquote>\n` : '') +
+            `🛡 <b>اول فعال‌سازی و تایید پرو شدن، بعد پرداخت!</b>\n` +
+            `<i>پرداخت کارت به کارت (شتاب) یا تتر (USDT)</i>\n\n` +
+            `👇 <i>از دکمه زیر سفارش خود را ثبت کنید:</i>`;
 
         const inlineRows = [
             [Markup.button.callback(`💎 سفارش جمنای فمیلی (${totalStock} عدد موجود)`, 'action_family_menu')],
@@ -347,7 +387,7 @@ async function handleBuyWindscribe(ctx) {
         const priceToman = Math.round(priceUsd * rate);
 
         let msg = `🛡 <b>پلن پرمیوم ۱ ماهه ویندسکرایب (ترافیک نامحدود)</b>\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `──────────────\n\n` +
             `🔥 <b>ویژگی طلایی و اختصاصی:</b>\n` +
             `👥 <b>بدون محدودیت کاربر: امکان استفاده همزمان ۱۰ الی ۱۵ نفر</b>\n` +
             `<i>(ایده‌آل برای استفاده مشترک بین اعضای خانواده، دوستان یا همکاران بدون افت سرعت)</i>\n\n` +
@@ -425,7 +465,7 @@ async function handleBuyGemini(ctx) {
         const priceToman = Math.round(priceUsd * rate);
 
         let msg = `💎 <b>اشتراک ۱۸ ماهه گوگل جمنای پرو (Gemini Advanced)</b>\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `──────────────\n\n` +
             `🤖 <b>مدل‌های نسل جدید هوش مصنوعی در دسترس:</b>\n` +
             `▫️ <b>4 Argon:</b> حل وظایف بسیار پیچیده و سنگین (Complex tasks)\n` +
             `▫️ <b>3.1 Pro:</b> استدلال عمیق و منطق محاسباتی (Advanced reasoning)\n` +
@@ -493,7 +533,7 @@ async function handleWallet(ctx) {
         const tomanBalance = Math.round(user.balance * rate);
 
         const msg = `💼 <b>کیف‌پول و حساب مالی شما</b>\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `──────────────\n\n` +
             `╭ 💰 <b>موجودی دلاری:</b> <b>${user.balance.toFixed(2)} دلار</b>\n` +
             `├ 🇮🇷 <b>معادل تومانی:</b> <b>${tomanBalance.toLocaleString()} تومان</b>\n` +
             `╰ 📈 <b>نرخ روز هر تتر:</b> <b>${rate.toLocaleString()} تومان</b>\n\n` +
@@ -555,7 +595,7 @@ async function handleOrders(ctx) {
         }
 
         let msg = `📋 <b>سوابق سفارش‌های شما</b>\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+            `──────────────\n\n`;
 
         if (hasFamily) {
             msg += `💎 <b>سفارش‌های جمنای فمیلی:</b>\n`;
@@ -615,7 +655,7 @@ async function handleOrders(ctx) {
  */
 async function handleSupport(ctx) {
     const helpMsg = `☎️ <b>مرکز پشتیبانی و ارتباط با سیم‌جت</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `──────────────\n\n` +
         `در صورت نیاز به راهنمایی، پیگیری سفارش‌ها یا گزارش هرگونه مشکل:\n\n` +
         `▫️ <b>پشتیبانی در تلگرام:</b> @onstagh_bot\n` +
         `▫️ <b>ساعات پاسخگویی:</b> ۲۴ ساعته در تمامی ایام هفته\n` +
@@ -783,7 +823,7 @@ function initTelegramBot() {
 
                 await ctx.reply(
                     `📸 <b>ارسال عکس تایید پرو شدن اکانت</b>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `──────────────\n\n` +
                     `🔖 سفارش: <code>${escapeHtml(orderId)}</code>\n` +
                     `📧 ایمیل: <code>${escapeHtml(order.customerEmail)}</code>\n\n` +
                     `🔍 <b>راهنمای سریع بررسی و عکس‌گرفتن:</b>\n` +
@@ -836,7 +876,7 @@ function initTelegramBot() {
 
                 const msg =
                     `💳 <b>پرداخت کارت به کارت سفارش اکانت فمیلی</b>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `──────────────\n\n` +
                     `🔖 سفارش: <code>${escapeHtml(orderId)}</code>\n` +
                     `💵 <b>مبلغ دقیق قابل انتقال:</b>\n` +
                     `👉 <b><code>${formatToman(order.priceToman)} تومان</code></b>\n\n` +
@@ -845,7 +885,7 @@ function initTelegramBot() {
                     `▫️ به نام: <b>${escapeHtml(payInfo.cardHolder)}</b>\n` +
                     `▫️ شماره کارت (لمس برای کپی):\n` +
                     `👉 <code>${payInfo.cardNumber}</code>\n\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    `──────────────\n` +
                     `📸 پس از واریز، <b>عکس رسید</b> یا <b>کد پیگیری بانکی</b> را همینجا ارسال فرمایید.`;
 
                 await ctx.reply(msg, {
@@ -893,13 +933,13 @@ function initTelegramBot() {
 
                 const msg =
                     `🪙 <b>پرداخت با تتر (USDT) سفارش اکانت فمیلی</b>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `──────────────\n\n` +
                     `🔖 سفارش: <code>${escapeHtml(orderId)}</code>\n` +
                     `💵 <b>مبلغ قابل انتقال:</b> <b><code>${amountUsd.toFixed(2)} USDT</code></b>\n` +
                     `<i>(معادل ${formatToman(order.priceToman)} تومان با نرخ لحظه‌ای ${formatToman(payInfo.rate)} تومان)</i>\n\n` +
                     `⚡️ <b>شبکه BSC (BEP20 - کارمزد کم):</b>\n👉 <code>${payInfo.bscAddress}</code>\n\n` +
                     `🌐 <b>شبکه ترون (TRC20):</b>\n👉 <code>${payInfo.trc20Address}</code>\n\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    `──────────────\n` +
                     `📸 پس از انتقال، <b>هش تراکنش (TXID)</b> یا <b>عکس رسید</b> را همینجا ارسال فرمایید.`;
 
                 await ctx.reply(msg, {
@@ -1184,7 +1224,7 @@ function initTelegramBot() {
                 const newBalance = user.balance - priceUsd;
 
                 const successMsg = `🎉 <b>اکانت ویندسکرایب شما با موفقیت صادر شد!</b>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `──────────────\n\n` +
                     `🔖 <b>شماره سفارش:</b> <code>${orderId}</code>\n` +
                     `💵 <b>مبلغ پرداختی:</b> <b>${priceUsd.toFixed(2)} دلار</b> (${priceToman.toLocaleString()} تومان)\n\n` +
                     `👤 <b>نام کاربری (Username):</b>\n` +
@@ -1193,7 +1233,7 @@ function initTelegramBot() {
                     `🔑 <b>رمز عبور (Password):</b>\n` +
                     `<code>${password}</code>\n` +
                     `<i>(جهت کپی رمز عبور لمس فرمایید)</i>\n\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    `──────────────\n` +
                     `💰 <b>موجودی باقی‌مانده کیف‌پول:</b> <b>${newBalance.toFixed(2)} دلار</b>\n\n` +
                     `💡 <b>راهنمای اتصال:</b> نرم‌افزار رسمی Windscribe را باز کنید، مشخصات فوق را در بخش لاگین وارد کرده و از پروتکل <b>WireGuard</b> یا <b>Stealth</b> استفاده نمایید.`;
 
@@ -1268,7 +1308,7 @@ function initTelegramBot() {
                 const newBalance = user.balance - priceUsd;
 
                 const successMsg = `🎉 <b>اشتراک ۱۸ ماهه جمنای پرو با موفقیت صادر شد!</b>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `──────────────\n\n` +
                     `🔖 <b>شماره سفارش:</b> <code>${orderId}</code>\n` +
                     `💵 <b>مبلغ پرداختی:</b> <b>${priceUsd.toFixed(2)} دلار</b> (${priceToman.toLocaleString()} تومان)\n\n` +
                     `🔗 <b>لینک اختصاصی فعال‌سازی:</b>\n` +
@@ -1276,7 +1316,7 @@ function initTelegramBot() {
                     `<i>(جهت کپی لینک روی آن ضربه بزنید یا از دکمه زیر مستقیماً باز فرمایید)</i>\n\n` +
                     `📌 <b>راهنمای فعال‌سازی:</b>\n` +
                     `${instructions}\n\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    `──────────────\n` +
                     `💰 <b>موجودی باقی‌مانده کیف‌پول:</b> <b>${newBalance.toFixed(2)} دلار</b>`;
 
                 const buttons = [];
@@ -1307,7 +1347,7 @@ function initTelegramBot() {
                 const rate = await paymentService.getWallexRate();
 
                 const msg = `💳 <b>افزایش موجودی با کارت به کارت (شتاب)</b>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `──────────────\n\n` +
                     `📊 نرخ روز: هر دلار معادل <b>${rate.toLocaleString()} تومان</b>\n\n` +
                     `👇 <i>مبلغ مورد نظر جهت شارژ را انتخاب فرمایید:</i>`;
 
@@ -1383,7 +1423,7 @@ function initTelegramBot() {
                 const cleanCard = rawCardNumber.replace(/\D/g, '');
 
                 const invoiceHtml = `🧾 <b>فاکتور پرداخت کارت به کارت</b>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `──────────────\n\n` +
                     `💎 <b>مبلغ دقیق قابل انتقال:</b>\n` +
                     `👉 <b><code>${amountToman.toLocaleString()} تومان</code></b>\n` +
                     `<i>(معادل ${usd}.00 دلار)</i>\n\n` +
@@ -1393,7 +1433,7 @@ function initTelegramBot() {
                     `▫️ شماره کارت (جهت کپی لمس کنید):\n` +
                     `👉 <code>${cleanCard}</code>\n\n` +
                     `🔖 شناسه فاکتور: <code>${invoiceId}</code>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    `──────────────\n` +
                     `📸 <b>مرحله بعد:</b>\n` +
                     `پس از واریز وجه، لطفاً <b>عکس اسکرین‌شات رسید</b> یا <b>کد پیگیری</b> را همینجا ارسال فرمایید.\n\n` +
                     `❌ <i>در صورت تمایل به لغو، روی دکمه زیر بزنید:</i>`;
@@ -1439,7 +1479,7 @@ function initTelegramBot() {
                 });
 
                 const msg = `🪙 <b>شارژ حساب با ارز دیجیتال تتر (USDT)</b>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    `──────────────\n` +
                     `📊 نرخ لحظه‌ای تتر: <b>${rate.toLocaleString()} تومان</b>\n\n` +
                     `⚡️ <b>شبکه BSC (BEP20 - کارمزد کم):</b>\n` +
                     `👉 <code>${bscAddress}</code>\n` +
@@ -1447,7 +1487,7 @@ function initTelegramBot() {
                     `🌐 <b>شبکه ترون (TRC20):</b>\n` +
                     `👉 <code>${trc20Address}</code>\n` +
                     `<i>(جهت کپی آدرس لمس کنید)</i>\n\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    `──────────────\n` +
                     `🔖 شناسه فاکتور: <code>${invoiceId}</code>\n\n` +
                     `👇 <i>یکی از مبالغ زیر را انتخاب فرمایید یا مستقیماً <b>کد رهگیری هش (TXID)</b> یا <b>عکس رسید</b> را همینجا ارسال نمایید:</i>`;
 
@@ -1495,12 +1535,12 @@ function initTelegramBot() {
                 const trc20Address = process.env.WALLEX_USDT_TRC20_ADDRESS || 'TD8ue5Ta8S9Hu1K1MwiVmRmKrcTsweD7xP';
 
                 const planHtml = `🧾 <b>فاکتور شارژ ${usd}.00 دلار با تتر (USDT)</b>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `──────────────\n\n` +
                     `💵 <b>مبلغ قابل انتقال:</b> <code>${usd}.00 USDT</code>\n` +
                     `🔖 شناسه فاکتور: <code>${invoiceId}</code>\n\n` +
                     `⚡️ <b>آدرس شبکه BSC (BEP20):</b>\n👉 <code>${bscAddress}</code>\n\n` +
                     `🌐 <b>آدرس شبکه ترون (TRC20):</b>\n👉 <code>${trc20Address}</code>\n\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                    `──────────────\n` +
                     `📸 <b>مرحله بعد:</b>\n` +
                     `لطفاً پس از انتقال وجه، <b>کد رهگیری هش (TXID)</b> یا <b>تصویر اسکرین‌شات تراکنش</b> را همینجا ارسال فرمایید.`;
 
@@ -1664,7 +1704,7 @@ function initTelegramBot() {
 
                     const confirmMsg =
                         `✅ <b>سفارش اکانت فمیلی شما ثبت شد!</b>\n` +
-                        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                        `──────────────\n\n` +
                         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
                         `📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
                         `📧 <b>ایمیل ثبت‌شده:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
@@ -1718,7 +1758,7 @@ function initTelegramBot() {
 
                     return ctx.reply(
                         `✅ <b>عکس پرو شدن اکانت شما دریافت شد!</b>\n` +
-                        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                        `──────────────\n\n` +
                         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(orderId)}</code>\n\n` +
                         `⏳ تصویر شما برای مدیریت ارسال شد. پس از بررسی و تایید اینکه اکانتتان پرو شده، پیام و مشخصات پرداخت (<b>${updated ? formatToman(updated.priceToman) : ''} تومان</b>) همینجا برایتان ارسال می‌شود.`,
                         {
@@ -1771,7 +1811,7 @@ function initTelegramBot() {
 
                     return ctx.reply(
                         `✅ <b>رسید پرداخت سفارش اکانت فمیلی دریافت شد!</b>\n` +
-                        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                        `──────────────\n\n` +
                         `🔖 <b>شماره سفارش:</b> <code>${escapeHtml(orderId)}</code>\n` +
                         `💰 <b>مبلغ:</b> <b>${updated ? formatToman(updated.priceToman) : ''} تومان</b>\n\n` +
                         `⏳ رسید شما در صف بررسی مدیریت قرار گرفت. پس از تایید واریز، تکمیل سفارش همینجا اطلاع‌رسانی خواهد شد.`,
@@ -1806,7 +1846,7 @@ function initTelegramBot() {
 
                             await ctx.reply(
                                 `✅ <b>کد رهگیری تراکنش تتر (TXID) شما با موفقیت دریافت شد!</b>\n` +
-                                `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                                `──────────────\n\n` +
                                 `🔢 هش تراکنش:\n<code>${rawText}</code>\n\n` +
                                 `🔖 شناسه پیگیری: <code>${invoiceId}</code>\n\n` +
                                 `⏳ تراکنش جهت بررسی و شارژ حساب در صف تایید مدیریت قرار گرفت.`,
@@ -1823,12 +1863,12 @@ function initTelegramBot() {
                                 const userName = ctx.from.first_name || 'کاربر';
                                 const userHandle = ctx.from.username ? `@${ctx.from.username}` : 'ندارد';
                                 const adminMsg = `🔔 <b>واریز مستقیم تتر (TXID) - نیازمند تایید</b>\n` +
-                                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                                    `──────────────\n\n` +
                                     `👤 <b>کاربر:</b> ${userName} (${userHandle})\n` +
                                     `🆔 <b>شناسه تلگرام:</b> <code>${ctx.from.id}</code>\n` +
                                     `🔢 <b>هش تراکنش (TXID):</b>\n<code>${rawText}</code>\n\n` +
                                     `🔖 <b>شناسه فاکتور:</b> <code>${invoiceId}</code>\n` +
-                                    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                                    `──────────────\n` +
                                     `👇 <i>جهت شارژ حساب، مبلغ تایید شده را انتخاب فرمایید:</i>`;
 
                                 await ctx.telegram.sendMessage(adminId, adminMsg, {
@@ -1884,7 +1924,7 @@ function initTelegramBot() {
 
                     // پاسخ فوری و قطعی به کاربر
                     const userConfirmHtml = `✅ <b>کد رهگیری تراکنش تتر شما با موفقیت ثبت شد!</b>\n` +
-                        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                        `──────────────\n\n` +
                         `🔖 شناسه فاکتور: <code>${invoiceId}</code>\n` +
                         `🔢 <b>هش تراکنش (TXID):</b>\n<code>${trackingCode}</code>\n\n` +
                         (amountUsd > 0 ? `💵 مبلغ درخواستی: <b>${amountUsd}.00 دلار</b>\n\n` : '') +
@@ -1904,13 +1944,13 @@ function initTelegramBot() {
                         const userHandle = ctx.from.username ? `@${ctx.from.username}` : 'ندارد';
 
                         const adminMsg = `🔔 <b>واریز جدید تتر (USDT) - نیازمند بررسی و شارژ</b>\n` +
-                            `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                            `──────────────\n\n` +
                             `👤 <b>کاربر:</b> ${userName} (${userHandle})\n` +
                             `🆔 <b>شناسه تلگرام:</b> <code>${ctx.from.id}</code>\n` +
                             `🔢 <b>کد پیگیری (TXID):</b>\n<code>${trackingCode}</code>\n\n` +
                             `🔖 <b>شناسه فاکتور:</b> <code>${invoiceId}</code>\n` +
                             (amountUsd > 0 ? `💵 <b>مبلغ انتخابی کاربر:</b> <b>${amountUsd}.00 دلار</b>\n` : '') +
-                            `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                            `──────────────\n` +
                             `👇 <i>جهت شارژ حساب کاربر روی مبلغ مورد نظر بزنید:</i>`;
 
                         let adminKeyboard;
@@ -1983,7 +2023,7 @@ function initTelegramBot() {
                 userStates.delete(ctx.from.id);
 
                 const userConfirmHtml = `✅ <b>رسید پرداخت شما با موفقیت دریافت شد!</b>\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                    `──────────────\n\n` +
                     `🔖 شناسه فاکتور: <code>${invoiceId}</code>\n` +
                     `💵 مبلغ: <b>${amountUsd}.00 دلار</b> (${amountToman.toLocaleString()} تومان)\n\n` +
                     `⏳ فیش واریزی در صف بررسی بخش مدیریت قرار گرفت. پس از استعلام بانکی، حساب شما به‌صورت خودکار شارژ خواهد شد.`;
@@ -2001,13 +2041,13 @@ function initTelegramBot() {
                     const userHandle = ctx.from.username ? `@${ctx.from.username}` : 'ندارد';
 
                     const adminMsg = `🔔 <b>فیش واریز جدید کارت به کارت (نیازمند تایید)</b>\n` +
-                        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                        `──────────────\n\n` +
                         `👤 <b>کاربر:</b> ${userName} (${userHandle})\n` +
                         `🆔 <b>شناسه تلگرام:</b> <code>${ctx.from.id}</code>\n` +
                         `💵 <b>مبلغ فاکتور:</b> <b>${amountToman.toLocaleString()} تومان</b> (${amountUsd}.00 دلار)\n` +
                         `🔢 <b>کد پیگیری / توضیحات:</b>\n<code>${trackingCode}</code>\n\n` +
                         `🔖 <b>شناسه فاکتور:</b> <code>${invoiceId}</code>\n` +
-                        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+                        `──────────────\n` +
                         `👇 <i>جهت تعیین وضعیت، روی یکی از دکمه‌های زیر بزنید:</i>`;
 
                     const adminKeyboard = Markup.inlineKeyboard([
@@ -2097,7 +2137,7 @@ function initTelegramBot() {
                     const newBal = parseFloat(userBalanceRes[0].values[0][0]);
 
                     const userNotice = `🎉 <b>واریز شما با موفقیت تأیید شد!</b>\n` +
-                        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                        `──────────────\n\n` +
                         `✅ مبلغ <b>${usd.toFixed(2)} دلار</b> به کیف‌پول شما اضافه شد.\n` +
                         `💰 <b>موجودی جدید شما:</b> <b>${newBal.toFixed(2)} دلار</b>\n\n` +
                         `👇 <i>اکنون می‌توانید سرویس مورد نظرتان (ویندسکرایب یا جمنای پرو) را آنی خریداری فرمایید:</i>`;
@@ -2167,7 +2207,7 @@ function initTelegramBot() {
 
                 if (tgChatId) {
                     const rejectNotice = `⚠️ <b>عدم تایید واریز</b>\n` +
-                        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+                        `──────────────\n\n` +
                         `متاسفانه فیش ارسالی شما برای فاکتور <code>${invoiceId}</code> از سوی بخش مالی تأیید نشد.\n\n` +
                         `▫️ در صورت کسر وجه از حساب، با پشتیبانی در ارتباط باشید.`;
 
