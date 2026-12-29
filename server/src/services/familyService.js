@@ -93,7 +93,7 @@ function formatRemainingTimeFa(deadlineVal) {
     if (!deadlineVal) return '';
     const ms = new Date(deadlineVal).getTime() - Date.now();
     if (isNaN(ms)) return '';
-    if (ms <= 0) return 'منقضی شده';
+    if (ms <= 0) return 'گذشته از ددلاین';
     const totalMins = Math.ceil(ms / 60000);
     const hrs = Math.floor(totalMins / 60);
     const mins = totalMins % 60;
@@ -172,7 +172,9 @@ function mapOrderRow(r) {
         userName: r[28] || '',
         paymentDeadlineAt: r[29] || null,
         paymentReminderSent: toBool(r[30]),
-        paymentFinalWarningSent: toBool(r[31])
+        paymentFinalWarningSent: toBool(r[31]),
+        lastPaymentWarningAt: r[32] || null,
+        paymentWarningCount: parseInt(r[33] || 0, 10)
     };
 }
 
@@ -184,7 +186,8 @@ const ORDER_SELECT_COLS = `
     fo.payment_amount_usd, fo.payment_submitted_at, fo.paid_at, fo.admin_note,
     fo.telegram_user_id, fo.telegram_chat_id, fo.telegram_username, fo.source,
     fo.created_at, fo.updated_at, u.email, u.full_name,
-    fo.payment_deadline_at, fo.payment_reminder_sent, fo.payment_final_warning_sent
+    fo.payment_deadline_at, fo.payment_reminder_sent, fo.payment_final_warning_sent,
+    fo.last_payment_warning_at, fo.payment_warning_count
 `;
 
 async function getDefaultInstructions() {
@@ -344,6 +347,8 @@ async function setOrderWaitingPayment(orderId, { setProApproved = false, adminNo
                  payment_deadline_at = ?,
                  payment_reminder_sent = ?,
                  payment_final_warning_sent = ?,
+                 last_payment_warning_at = NULL,
+                 payment_warning_count = 0,
                  updated_at = CURRENT_TIMESTAMP
              WHERE order_id = ?`,
             [deadlineIso, reminderVal, reminderVal, orderId]
@@ -356,6 +361,8 @@ async function setOrderWaitingPayment(orderId, { setProApproved = false, adminNo
                  payment_deadline_at = ?,
                  payment_reminder_sent = ?,
                  payment_final_warning_sent = ?,
+                 last_payment_warning_at = NULL,
+                 payment_warning_count = 0,
                  updated_at = CURRENT_TIMESTAMP
              WHERE order_id = ?`,
             [adminNote, deadlineIso, reminderVal, reminderVal, orderId]
@@ -367,6 +374,8 @@ async function setOrderWaitingPayment(orderId, { setProApproved = false, adminNo
                  payment_deadline_at = ?,
                  payment_reminder_sent = ?,
                  payment_final_warning_sent = ?,
+                 last_payment_warning_at = NULL,
+                 payment_warning_count = 0,
                  updated_at = CURRENT_TIMESTAMP
              WHERE order_id = ?`,
             [deadlineIso, reminderVal, reminderVal, orderId]

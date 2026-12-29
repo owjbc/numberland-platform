@@ -143,8 +143,8 @@ async function sendFamilyPaymentRequestMessage(order) {
     const priceUsd = payInfo.rate > 0 ? (order.priceToman / payInfo.rate).toFixed(2) : '0.00';
     const deadlineClock = formatTehranTime(order.paymentDeadlineAt);
     const deadlineLine = deadlineClock
-        ? `⏰ <b>مهلت واریز: ${PAYMENT_DEADLINE_HOURS} ساعت</b> (تا ساعت <b>${deadlineClock}</b> به وقت تهران)\n⚠️ <i>در صورت عدم واریز و ارسال رسید در این مهلت، سفارش خودکار لغو می‌شود.</i>\n\n`
-        : `⏰ <b>مهلت واریز: ${PAYMENT_DEADLINE_HOURS} ساعت</b>\n\n`;
+        ? `⏰ <b>مهلت واریز: ${PAYMENT_DEADLINE_HOURS} ساعت</b> (تا ساعت <b>${deadlineClock}</b> به وقت تهران)\n⚠️ <i>تا زمان ارسال رسید پرداخت، هر یک ساعت اخطار یادآوری برای شما ارسال می‌شود.</i>\n\n`
+        : `⏰ <b>مهلت واریز: ${PAYMENT_DEADLINE_HOURS} ساعت</b>\n⚠️ <i>تا زمان ارسال رسید پرداخت، هر یک ساعت اخطار یادآوری برای شما ارسال می‌شود.</i>\n\n`;
 
     const msg =
         `✅ <b>تایید شد! اکانت شما پرو شده است 🎉</b>\n` +
@@ -498,6 +498,94 @@ async function sendFamilyPaymentExpiredMessages(order) {
     return true;
 }
 
+/**
+ * ارسال اخطار ساعتی عدم پرداخت پس از فعال‌سازی تا زمان ارسال رسید پرداخت
+ */
+async function sendFamilyHourlyPaymentWarning(order, { warningCount = 1, isOverdue = false, notifyAdmin = false } = {}) {
+    const bot = getBotInstance();
+    if (!bot) return { sent: false, blocked: false };
+    const adminId = getAdminId();
+    const RLM = '\u200F';
+    const toFa = s => String(s).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
+
+    const payInfo = await getCardAndCryptoInfo();
+    const priceUsd = payInfo.rate > 0 ? (order.priceToman / payInfo.rate).toFixed(2) : '0.00';
+    const deadlineClock = formatTehranTime(order.paymentDeadlineAt);
+
+    let userSent = false;
+    let blocked = false;
+
+    if (order.telegramChatId) {
+        const header = isOverdue
+            ? `${RLM}🚨 <b>اخطار عدم پرداخت (شماره ${toFa(warningCount)}) — گذشته از مهلت ۲ ساعته!</b>`
+            : `${RLM}⏰ <b>یادآوری و اخطار عدم پرداخت (شماره ${toFa(warningCount)})</b>`;
+
+        const statusNote = isOverdue
+            ? `${RLM}⚠️ اکانت جمنای فمیلی شما فعال شده، اما هنوز رسید پرداخت ارسال نکرده‌اید و از مهلت ۲ ساعته گذشته است.\n` +
+              `${RLM}لطفاً هرچه سریع‌تر مبلغ را واریز کرده و <b>عکس رسید یا کد پیگیری</b> را همینجا ارسال فرمایید تا دسترسی شما قطع نشود.`
+            : `${RLM}⏳ اکانت جمنای فمیلی شما فعال شده و هنوز رسید پرداخت ارسال نکرده‌اید.` +
+              (deadlineClock ? `\n${RLM}⏰ مهلت پرداخت: تا ساعت <b>${deadlineClock}</b> به وقت تهران.` : '') +
+              `\n${RLM}تا زمان ارسال رسید، این یادآوری هر یک ساعت ارسال می‌شود.`;
+
+        const msg =
+            `${header}\n` +
+            `──────────────\n\n` +
+            `${RLM}🔖 <b>شماره سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
+            `${RLM}📦 <b>پلن:</b> <b>${escapeHtml(order.planName)}</b>\n` +
+            `${RLM}📧 <b>ایمیل:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
+            `${RLM}💵 <b>مبلغ قابل واریز:</b> <b>${formatToman(order.priceToman)} تومان</b> <i>(≈ ${priceUsd} USDT)</i>\n\n` +
+            `${statusNote}`;
+
+        const buttons = [];
+        if (payInfo.cardEnabled) {
+            buttons.push([Markup.button.callback(`${RLM}واریز کارت به کارت (شتاب) 💳`, `fam_pay_card_${order.orderId}`)]);
+        }
+        buttons.push([Markup.button.callback(`${RLM}پرداخت با تتر (USDT) 🪙`, `fam_pay_crypto_${order.orderId}`)]);
+        buttons.push([Markup.button.url(`${RLM}پشتیبانی مستقیم (@${SUPPORT_TELEGRAM_USERNAME}) 💬`, SUPPORT_TELEGRAM_URL)]);
+
+        try {
+            await bot.telegram.sendMessage(order.telegramChatId, msg, {
+                parse_mode: 'HTML',
+                ...Markup.inlineKeyboard(buttons)
+            });
+            userSent = true;
+        } catch (err) {
+            const code = err?.response?.error_code;
+            if (code === 403) {
+                blocked = true;
+            }
+            console.error(`sendFamilyHourlyPaymentWarning user error (${order.orderId}):`, err.message);
+        }
+    }
+
+    if (notifyAdmin && adminId) {
+        const userHandle = order.telegramUsername ? `@${escapeHtml(order.telegramUsername)}` : 'ندارد';
+        const adminMsg =
+            `${RLM}🚨 <b>عدم پرداخت سفارش پس از فعال‌سازی (اخطار #${toFa(warningCount)})</b>\n` +
+            `──────────────\n\n` +
+            `${RLM}🔖 <b>سفارش:</b> <code>${escapeHtml(order.orderId)}</code>\n` +
+            `${RLM}📦 <b>پلن:</b> ${escapeHtml(order.planName)}\n` +
+            `${RLM}💰 <b>مبلغ:</b> ${formatToman(order.priceToman)} تومان\n` +
+            `${RLM}📧 <b>ایمیل مشتری:</b> <code>${escapeHtml(order.customerEmail)}</code>\n` +
+            `${RLM}👤 <b>کاربر:</b> ${userHandle} (<code>${order.telegramUserId || ''}</code>)\n` +
+            (blocked ? `${RLM}⚠️ <i>کاربر ربات را بلاک کرده است؛ پیام به او نرسید.</i>\n` : '') +
+            `\n${RLM}<i>تا ارسال رسید توسط کاربر، هر یک ساعت اخطار برای او ارسال می‌شود.</i>`;
+        try {
+            await bot.telegram.sendMessage(adminId, adminMsg, {
+                parse_mode: 'HTML',
+                ...Markup.inlineKeyboard([
+                    [Markup.button.callback(`${RLM}تایید تسویه و تکمیل ✅`, `fam_adm_approvepay_${order.orderId}`)],
+                    [Markup.button.callback(`${RLM}لغو سفارش و برگشت موجودی ❌`, `fam_adm_cancel_${order.orderId}`)]
+                ])
+            });
+        } catch (err) {
+            console.error('sendFamilyHourlyPaymentWarning admin error:', err.message);
+        }
+    }
+
+    return { sent: userSent, blocked };
+}
+
 module.exports = {
     notifyAdminNewFamilyOrder,
     sendFamilyActivationMessage,
@@ -505,6 +593,7 @@ module.exports = {
     sendFamilyPaymentRequestMessage,
     sendFamilyPaymentRejectedMessage,
     sendFamilyPaymentReminderMessage,
+    sendFamilyHourlyPaymentWarning,
     sendFamilyPaymentExpiredMessages,
     sendFamilyCompletedMessage,
     sendFamilyCancelledMessage,

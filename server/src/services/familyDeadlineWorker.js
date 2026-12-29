@@ -1,135 +1,121 @@
 const { getDb, saveDatabase, isUsingPostgres } = require('../database');
 const { ORDER_SELECT_COLS, mapOrderRow } = require('./familyService');
-const {
-    sendFamilyPaymentReminderMessage,
-    sendFamilyPaymentExpiredMessages
-} = require('./familyNotifier');
+const { sendFamilyHourlyPaymentWarning } = require('./familyNotifier');
 
-const REMINDER_WINDOW_MS = 30 * 60 * 1000; // 30 minutes before deadline
-const FINAL_WARNING_WINDOW_MS = 10 * 60 * 1000; // 10 minutes urgent warning
-const CHECK_INTERVAL_MS = 60 * 1000; // every 60 seconds
+const HOURLY_WARNING_INTERVAL_MS = 60 * 60 * 1000; // every 1 hour
+const CHECK_INTERVAL_MS = 60 * 1000; // sweep every 60 seconds
+const MAX_AUTO_WARNINGS = 72; // safety cap (72 hours)
 
 let timer = null;
 let ticking = false;
+
+function getBaselineMs(order) {
+    if (order.lastPaymentWarningAt) {
+        const t = new Date(order.lastPaymentWarningAt).getTime();
+        if (!isNaN(t)) return t;
+    }
+    if (order.proApprovedAt) {
+        const t = new Date(order.proApprovedAt).getTime();
+        if (!isNaN(t)) return t;
+    }
+    if (order.paymentDeadlineAt) {
+        const t = new Date(order.paymentDeadlineAt).getTime();
+        if (!isNaN(t)) return t - 2 * 60 * 60 * 1000;
+    }
+    if (order.updatedAt) {
+        const t = new Date(order.updatedAt).getTime();
+        if (!isNaN(t)) return t;
+    }
+    return Date.now();
+}
 
 async function processPaymentDeadlines() {
     if (ticking) return;
     ticking = true;
     try {
         const db = getDb();
+        // Send hourly unpaid-payment warnings strictly while status = 'WAITING_PAYMENT'
+        // Stops automatically as soon as the user submits a receipt ('PAYMENT_PENDING_REVIEW'),
+        // or when the order is completed/cancelled.
         const res = await db.exec(
             `SELECT ${ORDER_SELECT_COLS}
              FROM family_orders fo
              LEFT JOIN users u ON fo.user_id = u.id
-             WHERE fo.status = 'WAITING_PAYMENT' AND fo.payment_deadline_at IS NOT NULL`
+             WHERE fo.status = 'WAITING_PAYMENT'`
         );
         if (!res.length || !res[0].values.length) return;
 
         const nowMs = Date.now();
+        const nowIso = new Date(nowMs).toISOString();
+        const cutoffIso = new Date(nowMs - HOURLY_WARNING_INTERVAL_MS).toISOString();
         const orders = res[0].values.map(mapOrderRow);
 
         for (const order of orders) {
-            const deadlineMs = new Date(order.paymentDeadlineAt).getTime();
-            if (isNaN(deadlineMs)) continue;
+            const currentCount = order.paymentWarningCount || 0;
+            if (currentCount >= MAX_AUTO_WARNINGS) continue;
 
-            const remainingMs = deadlineMs - nowMs;
+            const baselineMs = getBaselineMs(order);
+            if (nowMs - baselineMs < HOURLY_WARNING_INTERVAL_MS) continue;
 
-            // 1. Expired — transition atomically only if still WAITING_PAYMENT
-            if (remainingMs <= 0) {
-                let transitioned = false;
-                if (isUsingPostgres()) {
-                    const upd = await db.exec(
-                        `UPDATE family_orders
-                         SET status = 'CANCELLED',
-                             admin_note = 'عدم واریز در مهلت ۲ ساعته (منقضی‌شده)',
-                             updated_at = CURRENT_TIMESTAMP
-                         WHERE order_id = ? AND status = 'WAITING_PAYMENT'
-                         RETURNING order_id`,
-                        [order.orderId]
-                    );
-                    transitioned = upd.length > 0 && upd[0].values.length > 0;
-                } else {
-                    await db.run(
-                        `UPDATE family_orders
-                         SET status = 'CANCELLED',
-                             admin_note = 'عدم واریز در مهلت ۲ ساعته (منقضی‌شده)',
-                             updated_at = CURRENT_TIMESTAMP
-                         WHERE order_id = ? AND status = 'WAITING_PAYMENT'`,
-                        [order.orderId]
-                    );
-                    saveDatabase();
-                    transitioned = true;
-                }
+            const nextCount = currentCount + 1;
+            let claimed = false;
 
-                if (transitioned) {
-                    console.log(`⏰ Family order ${order.orderId} expired after 2-hour payment deadline.`);
-                    await sendFamilyPaymentExpiredMessages(order);
-                }
-                continue;
+            if (isUsingPostgres()) {
+                const upd = await db.exec(
+                    `UPDATE family_orders
+                     SET last_payment_warning_at = ?,
+                         payment_warning_count = COALESCE(payment_warning_count, 0) + 1,
+                         updated_at = CURRENT_TIMESTAMP
+                     WHERE order_id = ?
+                       AND status = 'WAITING_PAYMENT'
+                       AND (last_payment_warning_at IS NULL OR last_payment_warning_at <= ?)
+                     RETURNING payment_warning_count`,
+                    [nowIso, order.orderId, cutoffIso]
+                );
+                claimed = upd.length > 0 && upd[0].values.length > 0;
+            } else {
+                await db.run(
+                    `UPDATE family_orders
+                     SET last_payment_warning_at = ?,
+                         payment_warning_count = COALESCE(payment_warning_count, 0) + 1,
+                         updated_at = CURRENT_TIMESTAMP
+                     WHERE order_id = ?
+                       AND status = 'WAITING_PAYMENT'
+                       AND (last_payment_warning_at IS NULL OR last_payment_warning_at <= ?)`,
+                    [nowIso, order.orderId, cutoffIso]
+                );
+                saveDatabase();
+                claimed = true;
             }
 
-            // 2. Final urgent warning (<= 10 minutes left) — notify BOTH user and admin once
-            if (remainingMs <= FINAL_WARNING_WINDOW_MS && !order.paymentFinalWarningSent) {
-                let claimed = false;
-                if (isUsingPostgres()) {
-                    const upd = await db.exec(
-                        `UPDATE family_orders
-                         SET payment_final_warning_sent = TRUE,
-                             payment_reminder_sent = TRUE,
-                             updated_at = CURRENT_TIMESTAMP
-                         WHERE order_id = ? AND status = 'WAITING_PAYMENT' AND (payment_final_warning_sent IS FALSE OR payment_final_warning_sent IS NULL)
-                         RETURNING order_id`,
-                        [order.orderId]
-                    );
-                    claimed = upd.length > 0 && upd[0].values.length > 0;
-                } else {
-                    await db.run(
-                        `UPDATE family_orders
-                         SET payment_final_warning_sent = 1,
-                             payment_reminder_sent = 1,
-                             updated_at = CURRENT_TIMESTAMP
-                         WHERE order_id = ? AND status = 'WAITING_PAYMENT' AND (payment_final_warning_sent = 0 OR payment_final_warning_sent IS NULL)`,
-                        [order.orderId]
-                    );
-                    saveDatabase();
-                    claimed = true;
-                }
+            if (!claimed) continue;
 
-                if (claimed) {
-                    const minsLeft = Math.max(1, Math.ceil(remainingMs / 60000));
-                    await sendFamilyPaymentReminderMessage(order, minsLeft, true);
-                }
-                continue;
+            const deadlineMs = order.paymentDeadlineAt ? new Date(order.paymentDeadlineAt).getTime() : NaN;
+            const approvedMs = order.proApprovedAt ? new Date(order.proApprovedAt).getTime() : NaN;
+            const isOverdue = !isNaN(deadlineMs)
+                ? nowMs >= deadlineMs
+                : (!isNaN(approvedMs) && nowMs - approvedMs >= 2 * 60 * 60 * 1000) || nextCount >= 2;
+
+            // Alert admin when order first turns overdue (#2) and every 6 hours afterward (#8, #14, ...),
+            // or if this is the final safety-cap warning (#72).
+            const notifyAdmin = isOverdue && (nextCount === 2 || (nextCount > 2 && (nextCount - 2) % 6 === 0) || nextCount === MAX_AUTO_WARNINGS);
+
+            const result = await sendFamilyHourlyPaymentWarning(order, {
+                warningCount: nextCount,
+                isOverdue,
+                notifyAdmin
+            });
+
+            if (result?.blocked) {
+                // Stop retrying against a blocked chat to avoid log spam
+                await db.run(
+                    'UPDATE family_orders SET payment_warning_count = ?, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?',
+                    [MAX_AUTO_WARNINGS, order.orderId]
+                );
+                saveDatabase();
             }
 
-            // 3. Reminder (<= 30 minutes left) — once, friendly reminder to user
-            if (remainingMs <= REMINDER_WINDOW_MS && !order.paymentReminderSent) {
-                let claimed = false;
-                if (isUsingPostgres()) {
-                    const upd = await db.exec(
-                        `UPDATE family_orders
-                         SET payment_reminder_sent = TRUE, updated_at = CURRENT_TIMESTAMP
-                         WHERE order_id = ? AND status = 'WAITING_PAYMENT' AND (payment_reminder_sent IS FALSE OR payment_reminder_sent IS NULL)
-                         RETURNING order_id`,
-                        [order.orderId]
-                    );
-                    claimed = upd.length > 0 && upd[0].values.length > 0;
-                } else {
-                    await db.run(
-                        `UPDATE family_orders
-                         SET payment_reminder_sent = 1, updated_at = CURRENT_TIMESTAMP
-                         WHERE order_id = ? AND status = 'WAITING_PAYMENT' AND (payment_reminder_sent = 0 OR payment_reminder_sent IS NULL)`,
-                        [order.orderId]
-                    );
-                    saveDatabase();
-                    claimed = true;
-                }
-
-                if (claimed) {
-                    const minsLeft = Math.max(1, Math.ceil(remainingMs / 60000));
-                    await sendFamilyPaymentReminderMessage(order, minsLeft, false);
-                }
-            }
+            console.log(`⏰ Sent hourly unpaid-payment warning #${nextCount} for ${order.orderId} (overdue=${isOverdue}, sent=${result?.sent}).`);
         }
     } catch (err) {
         console.error('processPaymentDeadlines error:', err.message);
@@ -143,7 +129,12 @@ function startFamilyDeadlineWorker() {
     timer = setInterval(processPaymentDeadlines, CHECK_INTERVAL_MS);
     if (typeof timer.unref === 'function') timer.unref();
     setTimeout(processPaymentDeadlines, 5000);
-    console.log('⏰ Family 2-hour payment deadline worker started (30m reminder + 10m urgent warning + auto-expiry).');
+    console.log('⏰ Family hourly unpaid-payment warning worker started (repeats every 1h until receipt submitted).');
 }
 
-module.exports = { startFamilyDeadlineWorker, processPaymentDeadlines };
+module.exports = {
+    startFamilyDeadlineWorker,
+    processPaymentDeadlines,
+    HOURLY_WARNING_INTERVAL_MS,
+    MAX_AUTO_WARNINGS
+};

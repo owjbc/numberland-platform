@@ -197,7 +197,10 @@ async function sendAdminPurchases(ctx, filter = 'ALL', isEdit = true) {
         const userTag = o.telegramUsername ? `@${escapeHtml(o.telegramUsername)}` : (o.telegramUserId ? `<code>${o.telegramUserId}</code>` : 'وب');
         let timeLine = '';
         if (o.status === 'WAITING_PAYMENT' && o.paymentDeadlineAt) {
-            timeLine = `\n   └ ⏰ ددلاین: تا ساعت <b>${formatTehranTime(o.paymentDeadlineAt)}</b> (${formatRemainingTimeFa(o.paymentDeadlineAt)})`;
+            timeLine = `\n   └ ⏰ ددلاین: تا ساعت <b>${formatTehranTime(o.paymentDeadlineAt)}</b> (${formatRemainingTimeFa(o.paymentDeadlineAt)})` +
+                (o.paymentWarningCount > 0 ? ` · 🔔 ${o.paymentWarningCount} اخطار` : '');
+        } else if (o.status === 'WAITING_PAYMENT' && o.paymentWarningCount > 0) {
+            timeLine = `\n   └ 🔔 ${o.paymentWarningCount} اخطار ساعتی ارسال شده`;
         } else if (o.status === 'COMPLETED' && o.paidAt) {
             timeLine = `\n   └ ✅ تسویه: ${formatTehranDateTime(o.paidAt)}`;
         } else if (o.status === 'CANCELLED' && o.adminNote) {
@@ -317,6 +320,10 @@ async function sendAdminOrderDetail(ctx, orderId, isEdit = true) {
         `📌 <b>وضعیت:</b> <b>${escapeHtml(STATUS_LABELS_FA[order.status] || order.status)}</b>\n` +
         (order.status === 'WAITING_PAYMENT' && order.paymentDeadlineAt
             ? `⏰ <b>مهلت واریز:</b> تا ساعت <b>${formatTehranTime(order.paymentDeadlineAt)}</b> (${formatRemainingTimeFa(order.paymentDeadlineAt)})\n`
+            : '') +
+        (order.paymentWarningCount > 0
+            ? `🔔 <b>اخطارهای ساعتی ارسالی:</b> <b>${order.paymentWarningCount} بار</b>` +
+              (order.lastPaymentWarningAt ? ` (آخرین: ${formatTehranTime(order.lastPaymentWarningAt)})\n` : '\n')
             : '') +
         (order.paymentTrackingCode ? `🔢 <b>کد پیگیری/TXID:</b> <code>${escapeHtml(order.paymentTrackingCode)}</code>\n` : '');
 

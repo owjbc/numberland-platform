@@ -675,7 +675,7 @@ export default function FamilyShop({
                 { n: '۱', icon: 'fa-envelope', title: 'ثبت ایمیل', desc: 'انتخاب پلن و ارسال ایمیل در ربات تلگرام', color: 'text-cyan-400 bg-cyan-500/15 border-cyan-400/30' },
                 { n: '۲', icon: 'fa-paper-plane', title: 'فعال‌سازی و راهنما', desc: 'دریافت راهنمای فعال‌سازی در تلگرام', color: 'text-amber-400 bg-amber-500/15 border-amber-400/30' },
                 { n: '۳', icon: 'fa-camera', title: 'بررسی و عکس پرو شدن', desc: 'ورود به جمنای ← لمس نشان دایره‌ای اکانت ← ارسال اسکرین‌شات وضعیت Pro', color: 'text-violet-400 bg-violet-500/15 border-violet-400/30' },
-                { n: '۴', icon: 'fa-credit-card', title: 'واریز (مهلت ۲ ساعت)', desc: 'کارت به کارت یا تتر ظرف ۲ ساعت پس از تایید پرو شدن', color: 'text-emerald-400 bg-emerald-500/15 border-emerald-400/30' }
+                { n: '۴', icon: 'fa-credit-card', title: 'واریز (مهلت ۲ ساعت)', desc: 'کارت به کارت یا تتر (یادآوری خودکار هر ۱ ساعت تا ارسال رسید)', color: 'text-emerald-400 bg-emerald-500/15 border-emerald-400/30' }
               ].map(step => (
                 <div key={step.n} className="bg-slate-900/60 border border-white/10 rounded-2xl p-3.5 flex items-start gap-3">
                   <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${step.color}`}>
@@ -1367,6 +1367,12 @@ export default function FamilyShop({
                               <div className="text-[10px] text-amber-300 font-bold whitespace-nowrap">
                                 <i className="fa-regular fa-clock ml-1"></i>
                                 {formatDeadlineFa(ord.paymentDeadlineAt)}
+                              </div>
+                            )}
+                            {ord.paymentWarningCount > 0 && (
+                              <div className="text-[10px] text-rose-300 font-bold whitespace-nowrap">
+                                <i className="fa-solid fa-bell ml-1"></i>
+                                {ord.paymentWarningCount} اخطار ساعتی ارسال‌شده
                               </div>
                             )}
                           </td>
